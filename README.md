@@ -1,6 +1,6 @@
 # ClapGame —— 可扩展回合制游戏核心
 
-本项目是一个纯 Python 3.11+ 的回合制游戏核心，项目运行环境使用 Anaconda（专用 conda 环境 `clapgame`，解释器 `C:\ProgramData\Anaconda3\envs\clapgame\python.exe`，Python 3.14.9）。核心模块不依赖 UI、网络或数据库。核心规则引擎与具体技能实现分离：`clapgame.core` 只提供玩家状态、回合引擎、技能注册、事件管线与伤害结算；`clapgame.skills.basic` 通过注册表接入初始技能；插件可以注册新技能、监听结算事件、修改伤害或增加资源，而无需修改核心结算逻辑。另附一个仅用标准库实现的简易前端（`clapgame.web`），由一个人操控所有玩家。
+本项目是一个纯 Python 3.14.9 的回合制游戏核心。核心模块不依赖 UI、网络或数据库。核心规则引擎与具体技能实现分离：`clapgame.core` 只提供玩家状态、回合引擎、技能注册、事件管线与伤害结算；`clapgame.skills.basic` 通过注册表接入初始技能；插件可以注册新技能、监听结算事件、修改伤害或增加资源，而无需修改核心结算逻辑。另附一个仅用标准库实现的简易前端（`clapgame.web`），由一个人操控所有玩家。
 
 ## 项目目录结构
 
@@ -44,26 +44,6 @@ ClapGame/
     ├── test_plugins.py
     └── test_web.py              # 前端会话与 HTTP 接口测试
 ```
-
-## Python 环境（Anaconda）
-
-项目使用 Anaconda 提供的 Python 环境，已创建专用 conda 环境 `clapgame`：
-
-| 项目 | 值 |
-|---|---|
-| conda 环境名 | `clapgame` |
-| 环境路径 | `C:\ProgramData\Anaconda3\envs\clapgame` |
-| Python 解释器 | `C:\ProgramData\Anaconda3\envs\clapgame\python.exe` |
-| Python 版本 | 3.14.9 |
-
-如需在新机器上重建环境：
-
-```bash
-conda create -n clapgame python=3.14 -y
-conda activate clapgame
-```
-
-本项目只使用标准库，不需要额外安装依赖。若不激活环境，也可以直接使用该环境的解释器路径执行命令。
 
 ## 快速开始
 
@@ -359,7 +339,6 @@ engine.register_plugin("example")
 启动方式（在项目根目录执行）：
 
 ```bash
-conda activate clapgame
 python -m clapgame.web
 ```
 
@@ -367,12 +346,6 @@ python -m clapgame.web
 
 ```bash
 python -m clapgame.web --port 8080 --players 4 --knives 2 --electricity 1
-```
-
-如果未激活 conda 环境，也可以直接使用环境解释器：
-
-```bash
-C:\ProgramData\Anaconda3\envs\clapgame\python.exe -m clapgame.web
 ```
 
 使用流程：
@@ -407,17 +380,10 @@ C:\ProgramData\Anaconda3\envs\clapgame\python.exe -m clapgame.web
 
 项目只使用 Python 标准库（`unittest`），不需要安装第三方依赖。
 
-在项目根目录执行（使用 Anaconda 环境）：
+在项目根目录执行：
 
 ```bash
-conda activate clapgame
 python -m unittest discover -s tests -t . -v
-```
-
-也可以直接使用环境解释器：
-
-```bash
-C:\ProgramData\Anaconda3\envs\clapgame\python.exe -m unittest discover -s tests -t . -v
 ```
 
 也可以执行：
@@ -441,7 +407,7 @@ python -m unittest discover -v
 - 修改任何文件前，先阅读 README.md 和 GameRule.md；接口或行为发生变化后同步更新 README.md，游戏规则或机制发生变化后同步更新 GameRule.md。
 - 若规则存在歧义，不要静默变更；在 GameRule.md 的“规则说明与边界情况”中记录明确假设，并据此实现和测试。
 - 默认使用中文沟通与撰写文档。
-- 只使用 Python 标准库，并使用 Anaconda 的 `clapgame` 环境开发和测试。
+- 只使用 Python 标准库，使用 Python 3.11+ 开发和测试。
 - 架构与扩展约定以“一、插件扩展指南与技能注册示例”和“二、核心模块说明”为准：核心不硬编码具体技能；技能、插件、事件阶段、插件文件夹结构、技能扩展点和内置监听器均在相应章节说明。
 - 现有内置监听器（放电吸收、无条件防御）所在事件阶段和优先级以 1.4 节为准；对应规则见 [GameRule.md](GameRule.md)；修改相关逻辑时不要破坏这些约定。
 - 网页端只调用核心 API，不复制结算逻辑；页面与接口的资源展示约定见“三、简易前端（单人操控所有玩家）”。
