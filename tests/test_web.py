@@ -1,0 +1,207 @@
+"""简易前端会话与 HTTP 接口测试。"""
+
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+from urllib import error, request
+
+from clapgame.web.server import GameSession, create_server
+
+
+class GameSessionTests(unittest.TestCase):
+    def test_player_count_and_starting_resources(self):
+        session = GameSession(
+            player_count=2,
+            starting_knives=2,
+            starting_electricity=1,
+        )
+        state = session.state()
+
+        self.assertEqual([player["id"] for player in state["players"]], ["A", "B"])
+        self.assertEqual(
+            state["players"][0]["resources"],
+            {"knives": 2, "electricity": 1},
+        )
+        self.assertEqual(state["turn"], 0)
+        self.assertFalse(state["can_resolve"])
+        self.assertEqual(len(state["skills"]), 11)
+        skill_ids = {skill["skill_id"] for skill in state["skills"]}
+        for skill_id in (
+            "discharge",
+            "worship",
+            "wormhole",
+            "black_hole",
+            "quasar",
+        ):
+            self.assertIn(skill_id, skill_ids)
+        self.assertEqual(
+            state["players"][0]["resource_items"],
+            [{"name": "刀", "amount": 2}, {"name": "电", "amount": 1}],
+        )
+
+    def test_resource_items_hide_zero_resources(self):
+        session = GameSession(player_count=2)
+        state = session.state()
+
+        self.assertEqual(state["players"][0]["resource_items"], [])
+
+    def test_submit_cancel_and_resolve(self):
+        session = GameSession(player_count=2, starting_knives=1)
+
+        state = session.submit("A", "杀", targets=["B"], amount=1)
+        self.assertIsNotNone(state["players"][0]["pending"])
+        self.assertFalse(state["can_resolve"])
+
+        state = session.cancel("A")
+        self.assertIsNone(state["players"][0]["pending"])
+
+        session.submit("A", "杀", targets=["B"], amount=1)
+        state = session.submit("B", "买刀")
+        self.assertTrue(state["can_resolve"])
+
+        state = session.resolve()
+        self.assertEqual(state["turn"], 1)
+        self.assertFalse(state["players"][1]["alive"])
+        self.assertEqual(state["history"][0]["final_damage"]["B"], 1)
+
+    def test_winner_and_game_over_in_state(self):
+        session = GameSession(player_count=2, starting_knives=1)
+
+        session.submit("A", "杀", targets=["B"], amount=1)
+        session.submit("B", "买刀")
+        state = session.resolve()
+
+        self.assertEqual(state["winner"], "A")
+        self.assertTrue(state["game_over"])
+        self.assertFalse(state["can_resolve"])
+        self.assertEqual(state["history"][0]["winner"], "A")
+
+    def test_example_plugin_skills_are_exposed(self):
+        session = GameSession(player_count=2, use_example_plugin=True)
+        skill_ids = {skill["skill_id"] for skill in session.state()["skills"]}
+
+        self.assertIn("meditate", skill_ids)
+        self.assertIn("fireball", skill_ids)
+
+    def test_invalid_player_count_is_rejected(self):
+        with self.assertRaises(ValueError):
+            GameSession(player_count=0)
+        with self.assertRaises(ValueError):
+            GameSession(player_count=21)
+
+    def test_invalid_resources_are_rejected(self):
+        with self.assertRaises(ValueError):
+            GameSession(starting_knives=-1)
+        with self.assertRaises(ValueError):
+            GameSession(starting_electricity=100)
+
+
+class WebServerTests(unittest.TestCase):
+    def setUp(self):
+        self.server = create_server(port=0, player_count=2)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            daemon=True,
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base_url = f"http://{host}:{port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def _request(self, path: str, payload: dict | None = None):
+        data = None
+        headers = {}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = request.Request(
+            self.base_url + path,
+            data=data,
+            headers=headers,
+        )
+        with request.urlopen(req) as response:
+            return response.status, response.read().decode("utf-8")
+
+    def test_index_and_full_api_flow(self):
+        status, body = self._request("/")
+        self.assertEqual(status, 200)
+        self.assertIn("ClapGame 简易前端", body)
+        self.assertIn("查看资源", body)
+        self.assertIn("resource-menu", body)
+
+        status, body = self._request("/api/state")
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertEqual([player["id"] for player in state["players"]], ["A", "B"])
+        self.assertEqual(state["players"][0]["resource_items"], [])
+
+        status, body = self._request(
+            "/api/new",
+            {
+                "player_count": 2,
+                "starting_knives": 1,
+                "starting_electricity": 0,
+                "use_example_plugin": False,
+            },
+        )
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertEqual(state["players"][0]["resources"]["knives"], 1)
+
+        status, body = self._request(
+            "/api/submit",
+            {"player_id": "A", "skill_id": "杀", "targets": ["B"], "amount": 1},
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(json.loads(body)["players"][0]["pending"])
+
+        status, body = self._request("/api/cancel", {"player_id": "A"})
+        self.assertEqual(status, 200)
+        self.assertIsNone(json.loads(body)["players"][0]["pending"])
+
+        self._request(
+            "/api/submit",
+            {"player_id": "A", "skill_id": "杀", "targets": ["B"], "amount": 1},
+        )
+        status, body = self._request(
+            "/api/submit",
+            {"player_id": "B", "skill_id": "买刀"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["can_resolve"])
+
+        status, body = self._request("/api/resolve", {})
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertEqual(state["turn"], 1)
+        self.assertFalse(state["players"][1]["alive"])
+        self.assertEqual(state["winner"], "A")
+        self.assertTrue(state["game_over"])
+        self.assertFalse(state["can_resolve"])
+
+    def test_api_errors_return_400(self):
+        with self.assertRaises(error.HTTPError) as caught:
+            self._request(
+                "/api/submit",
+                {"player_id": "A", "skill_id": "杀", "targets": ["B"], "amount": 1},
+            )
+        self.assertEqual(caught.exception.code, 400)
+        payload = json.loads(caught.exception.read().decode("utf-8"))
+        self.assertIn("error", payload)
+
+        with self.assertRaises(error.HTTPError) as caught:
+            self._request(
+                "/api/new",
+                {"player_count": 0},
+            )
+        self.assertEqual(caught.exception.code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

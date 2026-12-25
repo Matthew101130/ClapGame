@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClapGame 简易前端</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; font-family: system-ui, "Microsoft YaHei", sans-serif;
+    background: #f5f6f8; color: #1f2328; line-height: 1.5;
+  }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  h2 { margin: 0 0 12px; font-size: 16px; }
+  p { margin: 0 0 12px; color: #57606a; }
+  section {
+    background: #fff; border: 1px solid #d0d7de; border-radius: 8px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  label { display: inline-flex; align-items: center; gap: 6px; margin: 0 16px 8px 0; }
+  input[type="number"] { width: 72px; padding: 4px 6px; }
+  select, button, input { font: inherit; }
+  button {
+    padding: 6px 14px; border: 1px solid #1f6feb; border-radius: 6px;
+    background: #1f6feb; color: #fff; cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.secondary { background: #fff; color: #1f6feb; }
+  .toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+  .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .player {
+    border: 1px solid #d0d7de; border-radius: 8px; padding: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .player.dead { background: #f6f8fa; color: #8c959f; }
+  .player h3 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: #ddf4ff; color: #0969da; }
+  .badge.win { background: #dafbe1; color: #1a7f37; }
+  .badge.dead { background: #ffebe9; color: #cf222e; }
+  .winner { background: #dafbe1; color: #1a7f37; border: 1px solid #aceebb; border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; font-weight: 600; }
+  .meta { font-size: 13px; color: #57606a; }
+  .resource-menu {
+    border: 1px solid #d0d7de; border-radius: 6px; padding: 6px 8px;
+    background: #f6f8fa; font-size: 13px;
+  }
+  .resource-row { padding: 2px 0; }
+  .pending { font-size: 13px; background: #ddf4ff; padding: 6px 8px; border-radius: 6px; }
+  .targets { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
+  .targets label { margin: 0; }
+  .hint { font-size: 12px; color: #8c959f; }
+  .error { background: #ffebe9; color: #cf222e; border: 1px solid #ffcecb; border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; }
+  .history-item { border-top: 1px solid #eaeef2; padding: 12px 0; }
+  .history-item:first-child { border-top: 0; }
+  .history-item h3 { margin: 0 0 6px; font-size: 15px; }
+  .history-item pre { margin: 0; white-space: pre-wrap; font-size: 12px; background: #f6f8fa; padding: 8px; border-radius: 6px; }
+  .summary { font-size: 13px; margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ClapGame 简易前端</h1>
+  <p>由一个人操控所有玩家：先设置玩家数量与初始资源，再依次为每个存活玩家选择技能与目标，最后点击“结算本回合”。</p>
+</header>
+
+<section id="setup">
+  <h2>新游戏设置</h2>
+  <label>玩家数量 <input id="player-count" type="number" min="1" max="20" value="3"></label>
+  <label>初始刀数 <input id="starting-knives" type="number" min="0" max="99" value="0"></label>
+  <label>初始电数 <input id="starting-electricity" type="number" min="0" max="99" value="0"></label>
+  <label><input id="use-plugin" type="checkbox"> 启用示例插件（冥想/火球）</label>
+  <button id="new-game">开始新游戏</button>
+</section>
+
+<div id="error" class="error" hidden></div>
+
+<section id="game" hidden>
+  <div class="toolbar">
+    <span>第 <strong id="turn-number">0</strong> 回合</span>
+    <button id="resolve" disabled>结算本回合</button>
+  </div>
+  <div id="winner" class="winner" hidden></div>
+  <div id="players" class="players"></div>
+  <h2 style="margin-top: 20px;">结算记录</h2>
+  <div id="history"></div>
+</section>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = { data: null, drafts: {}, expanded: {} };
+  var $ = function (id) { return document.getElementById(id); };
+
+  function showError(message) {
+    var box = $("error");
+    if (!message) { box.hidden = true; box.textContent = ""; return; }
+    box.hidden = false;
+    box.textContent = message;
+  }
+
+  async function api(path, payload) {
+    var options = { method: payload === undefined ? "GET" : "POST", headers: {} };
+    if (payload !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(payload);
+    }
+    var resp = await fetch(path, options);
+    var data = await resp.json();
+    if (!resp.ok) { throw new Error(data.error || ("请求失败: " + resp.status)); }
+    return data;
+  }
+
+  function getSkill(skillId) {
+    var skills = state.data ? state.data.skills : [];
+    for (var i = 0; i < skills.length; i++) {
+      if (skills[i].skill_id === skillId) { return skills[i]; }
+    }
+    return null;
+  }
+
+  function defaultDraft() {
+    var skills = state.data.skills;
+    if (!skills.length) { return { skillId: "", targets: [], amount: 0 }; }
+    var first = skills[0];
+    return {
+      skillId: first.skill_id,
+      targets: [],
+      amount: first.cost.amount_resource ? first.cost.amount_minimum : 0
+    };
+  }
+
+  function getDraft(player) {
+    if (!state.drafts[player.id]) { state.drafts[player.id] = defaultDraft(); }
+    return state.drafts[player.id];
+  }
+
+  function render() {
+    var data = state.data;
+    if (!data) { return; }
+    $("game").hidden = false;
+    $("turn-number").textContent = String(data.turn);
+    $("resolve").disabled = !data.can_resolve;
+
+    var winnerBox = $("winner");
+    if (data.winner) {
+      winnerBox.hidden = false;
+      winnerBox.textContent = "玩家 " + data.winner + " 获胜！游戏已结束。";
+    } else if (data.game_over) {
+      winnerBox.hidden = false;
+      winnerBox.textContent = "游戏结束：无存活玩家，本局无胜者。";
+    } else {
+      winnerBox.hidden = true;
+      winnerBox.textContent = "";
+    }
+
+    var playersBox = $("players");
+    playersBox.innerHTML = "";
+    data.players.forEach(function (player) {
+      playersBox.appendChild(renderPlayer(player));
+    });
+
+    var historyBox = $("history");
+    historyBox.innerHTML = "";
+    if (!data.history.length) {
+      historyBox.innerHTML = '<p class="hint">还没有结算记录。</p>';
+    }
+    data.history.slice().reverse().forEach(function (result) {
+      historyBox.appendChild(renderHistory(result));
+    });
+  }
+
+  function renderPlayer(player) {
+    var card = document.createElement("div");
+    card.className = "player" + (player.alive ? "" : " dead");
+
+    var title = document.createElement("h3");
+    title.textContent = player.id;
+    var badge = document.createElement("span");
+    var isWinner = state.data.winner === player.id;
+    badge.className = "badge" + (isWinner ? " win" : (player.alive ? "" : " dead"));
+    badge.textContent = isWinner ? "胜利" : (player.alive ? "存活" : "死亡");
+    title.appendChild(badge);
+    card.appendChild(title);
+
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = "生命 " + player.hp + "/" + player.max_hp;
+    card.appendChild(meta);
+
+    var expanded = !!state.expanded[player.id];
+    var resourceToggle = document.createElement("button");
+    resourceToggle.type = "button";
+    resourceToggle.className = "secondary";
+    resourceToggle.textContent = expanded ? "收起资源" : "查看资源";
+    resourceToggle.addEventListener("click", function () {
+      state.expanded[player.id] = !state.expanded[player.id];
+      render();
+    });
+    card.appendChild(resourceToggle);
+
+    if (expanded) {
+      var resourceMenu = document.createElement("div");
+      resourceMenu.className = "resource-menu";
+      var resourceItems = player.resource_items || [];
+      if (!resourceItems.length) {
+        var empty = document.createElement("div");
+        empty.className = "hint";
+        empty.textContent = "暂无资源";
+        resourceMenu.appendChild(empty);
+      } else {
+        resourceItems.forEach(function (item) {
+          var row = document.createElement("div");
+          row.className = "resource-row";
+          row.textContent = item.name + "：" + item.amount;
+          resourceMenu.appendChild(row);
+        });
+      }
+      card.appendChild(resourceMenu);
+    }
+
+    if (!player.alive || state.data.game_over) { return card; }
+
+    if (player.pending) {
+      var pending = document.createElement("div");
+      pending.className = "pending";
+      pending.textContent = "已出招：" + pendingText(player.pending);
+      card.appendChild(pending);
+      var cancel = document.createElement("button");
+      cancel.className = "secondary";
+      cancel.textContent = "撤回出招";
+      cancel.addEventListener("click", function () { cancelAction(player.id); });
+      card.appendChild(cancel);
+      return card;
+    }
+
+    var draft = getDraft(player);
+    var skill = getSkill(draft.skillId) || state.data.skills[0];
+    if (!skill) { return card; }
+    draft.skillId = skill.skill_id;
+
+    var select = document.createElement("select");
+    state.data.skills.forEach(function (item) {
+      var option = document.createElement("option");
+      option.value = item.skill_id;
+      option.textContent = item.name + " (" + item.skill_id + ")";
+      if (item.skill_id === skill.skill_id) { option.selected = true; }
+      select.appendChild(option);
+    });
+    select.addEventListener("change", function () {
+      draft.skillId = select.value;
+      draft.targets = [];
+      var next = getSkill(draft.skillId);
+      draft.amount = next && next.cost.amount_resource ? next.cost.amount_minimum : 0;
+      render();
+    });
+    card.appendChild(select);
+
+    if (skill.description) {
+      var desc = document.createElement("div");
+      desc.className = "hint";
+      desc.textContent = skill.description;
+      card.appendChild(desc);
+    }
+
+    var rule = skill.target_rule;
+    if (rule.max_targets !== 0) {
+      var targetsBox = document.createElement("div");
+      targetsBox.className = "targets";
+      var candidates = state.data.players.filter(function (other) {
+        if (!other.alive) { return false; }
+        if (other.id === player.id) { return rule.allow_self; }
+        return rule.allow_others;
+      });
+      candidates.forEach(function (other) {
+        var label = document.createElement("label");
+        var checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = draft.targets.indexOf(other.id) !== -1;
+        checkbox.addEventListener("change", function () {
+          if (checkbox.checked) {
+            if (rule.max_targets !== null && draft.targets.length >= rule.max_targets) {
+              checkbox.checked = false;
+              showError("「" + skill.name + "」最多只能选择 " + rule.max_targets + " 个目标");
+              return;
+            }
+            if (draft.targets.indexOf(other.id) === -1) { draft.targets.push(other.id); }
+          } else {
+            draft.targets = draft.targets.filter(function (id) { return id !== other.id; });
+          }
+          showError("");
+        });
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(other.id));
+        targetsBox.appendChild(label);
+      });
+      card.appendChild(targetsBox);
+
+      var targetHint = document.createElement("div");
+      targetHint.className = "hint";
+      if (rule.default_all_others) {
+        targetHint.textContent = "不勾选时默认选择所有其他存活玩家（至少 " + rule.min_targets + " 个目标）。";
+      } else if (rule.max_targets === 1) {
+        targetHint.textContent = "请选择 1 个目标。";
+      } else if (rule.min_targets > 0) {
+        targetHint.textContent = "至少选择 " + rule.min_targets + " 个目标。";
+      } else {
+        targetHint.textContent = "可选择目标（可留空）。";
+      }
+      card.appendChild(targetHint);
+    }
+
+    if (skill.cost.amount_resource) {
+      var amountLabel = document.createElement("label");
+      amountLabel.style.margin = "0";
+      var resourceName = skill.cost.amount_resource === "knives" ? "刀数" : "电数";
+      amountLabel.appendChild(document.createTextNode("消耗" + resourceName + " "));
+      var amountInput = document.createElement("input");
+      amountInput.type = "number";
+      amountInput.min = String(skill.cost.amount_minimum);
+      amountInput.value = String(draft.amount);
+      amountInput.addEventListener("change", function () {
+        draft.amount = parseInt(amountInput.value, 10) || 0;
+      });
+      amountLabel.appendChild(amountInput);
+      card.appendChild(amountLabel);
+    }
+
+    var submit = document.createElement("button");
+    submit.textContent = "提交出招";
+    submit.addEventListener("click", function () { submitAction(player.id); });
+    card.appendChild(submit);
+
+    return card;
+  }
+
+  function pendingText(action) {
+    var text = action.name + " (" + action.skill_id + ")";
+    if (action.targets.length) { text += " → " + action.targets.join(", "); }
+    if (action.amount) { text += " · 消耗 " + action.amount; }
+    return text;
+  }
+
+  async function submitAction(playerId) {
+    try {
+      var draft = state.drafts[playerId];
+      var skill = getSkill(draft.skillId);
+      var amount = skill && skill.cost.amount_resource ? draft.amount : 0;
+      var data = await api("/api/submit", {
+        player_id: playerId,
+        skill_id: draft.skillId,
+        targets: draft.targets.slice(),
+        amount: amount
+      });
+      delete state.drafts[playerId];
+      state.data = data;
+      showError("");
+      render();
+    } catch (err) { showError(err.message); }
+  }
+
+  async function cancelAction(playerId) {
+    try {
+      var data = await api("/api/cancel", { player_id: playerId });
+      state.data = data;
+      showError("");
+      render();
+    } catch (err) { showError(err.message); }
+  }
+
+  async function resolveTurn() {
+    try {
+      var data = await api("/api/resolve", {});
+      state.drafts = {};
+      state.data = data;
+      showError("");
+      render();
+    } catch (err) { showError(err.message); }
+  }
+
+  async function newGame() {
+    try {
+      var data = await api("/api/new", {
+        player_count: parseInt($("player-count").value, 10) || 3,
+        starting_knives: parseInt($("starting-knives").value, 10) || 0,
+        starting_electricity: parseInt($("starting-electricity").value, 10) || 0,
+        use_example_plugin: $("use-plugin").checked
+      });
+      state.drafts = {};
+      state.expanded = {};
+      state.data = data;
+      showError("");
+      render();
+    } catch (err) { showError(err.message); }
+  }
+
+  function renderHistory(result) {
+    var item = document.createElement("div");
+    item.className = "history-item";
+
+    var title = document.createElement("h3");
+    title.textContent = "第 " + result.turn + " 回合";
+    item.appendChild(title);
+
+    var summary = document.createElement("div");
+    summary.className = "summary";
+    var pieces = [];
+    Object.keys(result.actions).forEach(function (pid) {
+      pieces.push(pid + "：" + pendingText(result.actions[pid]));
+    });
+    var damagePieces = Object.keys(result.final_damage).map(function (pid) {
+      return pid + " 最终伤害 " + result.final_damage[pid];
+    });
+    summary.textContent = "出招 → " + (pieces.join("；") || "无") +
+      " ｜ " + (damagePieces.join("；") || "无伤害") +
+      (result.deaths.length ? " ｜ 死亡：" + result.deaths.join(", ") : "") +
+      (result.winner ? " ｜ 胜者：" + result.winner : "");
+    item.appendChild(summary);
+
+    var pre = document.createElement("pre");
+    pre.textContent = result.logs.join("\n");
+    item.appendChild(pre);
+    return item;
+  }
+
+  $("new-game").addEventListener("click", newGame);
+  $("resolve").addEventListener("click", resolveTurn);
+
+  api("/api/state").then(function (data) {
+    state.data = data;
+    render();
+  }).catch(function (err) {
+    showError(err.message);
+  });
+})();
+</script>
+</body>
+</html>
