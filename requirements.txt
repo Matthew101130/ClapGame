@@ -1,0 +1,9 @@
+# ClapGame 依赖
+# 核心游戏引擎、在线服务端、Web 客户端与服务端控制台均仅依赖 Python 标准库；
+# 以下为可选桌面 WebView 与 Windows exe 打包所需依赖。
+
+# 桌面 WebView 窗口（Windows 使用 Edge WebView2；未安装时会自动回退到 Edge/Chrome --app 窗口）
+pywebview>=5.0
+
+# 使用 build_exe.py 打包 ClapGame.exe 时需要（仅 Windows 打包环境）
+pyinstaller>=6.0

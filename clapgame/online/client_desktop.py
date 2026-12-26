@@ -28,6 +28,7 @@ import tempfile
 import time
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 from .client_web import ClientWebServer
 from .protocol import DEFAULT_HOST, DEFAULT_PORT
@@ -124,9 +125,21 @@ def _open_with_chromium_app(
         "--no-default-browser-check",
     ]
     print(f"[WebView] 使用 Edge/Chromium 应用窗口模式打开：{browser_path}")
-    process = subprocess.Popen(args)
+    # 打包为 --windowed exe 时 sys.stdout/sys.stderr 为 None，直接 Popen 继承
+    # 无效标准句柄可能抛 OSError（WinError 6）；显式重定向到 DEVNULL。
+    process = subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+    )
     try:
-        process.wait()
+        started_at = time.time()
+        return_code = process.wait()
+        # 启动瞬间异常退出才视为失败；窗口正常关闭后的非零退出码不再回退。
+        if return_code != 0 and time.time() - started_at < 5.0:
+            raise RuntimeError(f"Edge/Chrome 进程退出码 {return_code}")
     except KeyboardInterrupt:
         try:
             process.terminate()
@@ -139,6 +152,22 @@ def _open_with_chromium_app(
         raise
     finally:
         shutil.rmtree(profile_dir, ignore_errors=True)
+
+
+def wait_for_webpage_idle(app: Any, idle_seconds: float = 4.0) -> None:
+    """Edge/Chrome 的 --app 进程可能提前返回；等待本地页面停止轮询后再关闭服务。
+
+    如果页面仍在轮询 /api/state，就保持本地 HTTP 服务存活；窗口关闭后页面不再
+    请求，等待 idle_seconds 秒空闲后返回，从而安全地退出客户端进程。
+    """
+
+    while True:
+        time.sleep(0.25)
+        last = getattr(app, "last_request_time", None)
+        if last is None:
+            return
+        if time.time() - last >= idle_seconds:
+            return
 
 
 def open_client_window(
@@ -174,12 +203,18 @@ def open_client_window(
     if engine in ("auto", "edge"):
         browser_path = find_chromium_browser()
         if browser_path:
-            _open_with_chromium_app(url, browser_path, width, height)
-            return "edge-app"
-        message = "未找到 Edge / Chrome / Chromium"
-        if engine == "edge":
-            raise RuntimeError(message)
-        errors.append(message)
+            try:
+                _open_with_chromium_app(url, browser_path, width, height)
+                return "edge-app"
+            except Exception as exc:
+                if engine == "edge":
+                    raise RuntimeError(f"Edge/Chrome 应用窗口启动失败：{exc}") from exc
+                errors.append(f"Edge/Chrome 启动失败：{exc}")
+        else:
+            message = "未找到 Edge / Chrome / Chromium"
+            if engine == "edge":
+                raise RuntimeError(message)
+            errors.append(message)
 
     if engine in ("auto", "browser"):
         print("[WebView] 未找到可用的 WebView 内核，回退到系统默认浏览器。")
@@ -283,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
             height=args.height,
             engine=args.engine,
         )
+        if mode == "edge-app":
+            # 浏览器启动进程提前返回时，页面仍在轮询；保持本地服务直到窗口关闭。
+            wait_for_webpage_idle(app)
         try:
             print(f"[WebView] 窗口已关闭（模式：{mode}）。")
         except Exception:

@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from ..core.engine import GameEngine
 from ..core.errors import ClapGameError
-from ..core.plugins import load_plugin
+from ..core.plugins import discover_plugins, load_plugin
 from ..skills.basic import install_builtin_skills
 from .protocol import (
     DEFAULT_HOST,
@@ -157,6 +157,19 @@ class OnlineGameServer:
                 load_plugin(spec)
             except Exception as exc:
                 raise ValueError(f"服务端插件配置无效：{spec}（{exc}）") from exc
+        # 运行时遍历 plugins 文件夹，发现全部可启用的插件。
+        try:
+            available = discover_plugins()
+        except Exception as exc:  # pragma: no cover - 防御性兜底
+            logger.warning("扫描插件目录失败：%s", exc)
+            available = []
+        if available:
+            logger.info(
+                "扫描插件目录发现可启用插件：%s",
+                "、".join(
+                    f"{item['id']}（{item['name']}）" for item in available
+                ),
+            )
         self._shutting_down = False
         self.loop = asyncio.get_running_loop()
         self._closed_event = asyncio.Event()

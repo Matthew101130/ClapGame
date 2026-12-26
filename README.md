@@ -26,8 +26,7 @@ ClapGame/
 │   ├── skills/
 │   │   ├── __init__.py
 │   │   └── basic.py             # 初始技能：买刀、杀、放电、充电、反转、防御、拜佛、虫洞、黑洞、类星体
-│   ├── plugins/
-│   │   ├── __init__.py
+│   ├── plugins/                 # 只存放插件文件夹；根目录不放 __init__.py 等额外文件
 │   │   └── example/
 │   │       └── __init__.py      # 示例插件（一个插件一个文件夹）
 │   ├── web/
@@ -107,11 +106,12 @@ class Plugin(Protocol):
     def install(self, engine: GameEngine) -> None: ...
 ```
 
-插件目录结构示例：
+插件目录结构：`clapgame/plugins/` 下的**每个文件夹就是一个单独插件**，插件根目录本身不放任何文件或 `__init__.py`；每个插件文件夹内必须有 `__init__.py`，导出 `plugin` 对象或 `install(engine)` 函数。加载时直接按文件路径读取插件文件夹的 `__init__.py`，不会导入/使用 `plugins` 根目录的 `__init__.py`。
 
 ```
-clapgame/plugins/example/
-└── __init__.py        # 导出 plugin 对象或 install(engine) 函数
+clapgame/plugins/
+└── example/
+    └── __init__.py        # 导出 plugin 对象或 install(engine) 函数
 ```
 
 注册方式：
@@ -130,7 +130,7 @@ engine.register_plugin(MyPlugin())
 说明：
 
 - 同名插件重复注册会抛出 `DuplicatePluginError`；文件夹缺少 `__init__.py` 或未导出入口会抛出 `PluginLoadError`。
-- 可用 `discover_plugin_folders(directory)` 列出目录下的所有插件文件夹（按名称排序），用 `load_plugin(target)` 单独加载插件。
+- 可用 `discover_plugin_folders(directory)` 列出目录下的所有插件文件夹（按名称排序），用 `load_plugin(target)` 单独加载插件；`discover_plugins(directory=None)` 会遍历插件目录并返回所有可启用插件的 `id / name / description / path / error` 信息（服务端运行时和插件选择窗口即通过它发现插件）。
 - 插件可以在 `install(engine)` 中：
 
 - 调用 `engine.register_skill(skill, aliases=...)` 注册新技能；
@@ -300,8 +300,9 @@ engine.register_plugin("example")
 ### `clapgame/core/plugins.py`
 
 - `Plugin` 协议与 `FunctionPlugin`：`name` + `install(engine)`。
-- `plugins_dir`、`is_plugin_folder`、`discover_plugin_folders`：发现插件文件夹。
-- `load_plugin`：按内置文件夹名、文件夹路径或模块名加载插件；要求文件夹包含 `__init__.py` 并导出 `plugin` 对象或 `install(engine)` 函数，否则抛出 `PluginLoadError`。
+- `plugins_dir`、`is_plugin_folder`、`discover_plugin_folders`：遍历插件目录，发现所有插件文件夹（每个文件夹是一个独立插件；不使用插件根目录 `__init__.py`）。
+- `discover_plugins(directory=None)`：遍历插件目录并返回所有可启用插件的信息列表（`id`、`name`、`description`、`path`、`error`）。
+- `load_plugin`：按内置插件文件夹名、插件文件夹路径或模块名加载插件；通过文件路径直接加载插件文件夹的 `__init__.py`，要求其导出 `plugin` 对象或 `install(engine)` 函数，否则抛出 `PluginLoadError`。
 
 ### `clapgame/core/resolver.py`
 
@@ -603,10 +604,14 @@ python -m pip install pyinstaller
 python -m PyInstaller --noconfirm --clean --onedir --windowed --name ClapGame ^
   --paths . --add-data "clapgame/online/static;clapgame/online/static" ^
   --add-data "clapgame/plugins;clapgame/plugins" --collect-submodules clapgame ^
-  --hidden-import tkinter --hidden-import tkinter.scrolledtext --exclude-module webview clapgame/online/app.py
+  --collect-all webview --collect-all pythonnet --collect-all clr_loader ^
+  --hidden-import clr --hidden-import webview.platforms.winforms ^
+  --hidden-import tkinter --hidden-import tkinter.scrolledtext clapgame/online/app.py
 ```
 
-产物：`dist/ClapGame/ClapGame.exe` 与同目录下的 `_internal` 文件夹（必须整体分发）。以 `clapgame.online.app` 为打包入口（`build_exe.py` 直接以 `clapgame/online/app.py` 作为 PyInstaller 入口脚本）。
+手动打包时还需在 `ClapGame.exe` 同目录创建 `ClapGame.exe.config`，内容见 `build_exe.py` 中的 `APP_CONFIG_CONTENT`（`build_exe.py` 会自动生成）。
+
+产物：`dist/ClapGame/ClapGame.exe`、同目录下的 `ClapGame.exe.config` 与 `_internal` 文件夹（必须整体分发）。以 `clapgame.online.app` 为打包入口（`build_exe.py` 直接以 `clapgame/online/app.py` 作为 PyInstaller 入口脚本）。`ClapGame.exe.config` 为 .NET Framework 的 `loadFromRemoteSources` 开关，pythonnet 依赖它加载 `Python.Runtime.dll`，缺少该文件时 exe 无法创建 WebView 窗口。
 
 > 打包默认为 **onedir（文件夹）模式** 而不是 onefile：onefile 单文件每次启动都要向系统临时目录解压，部分机器会因临时目录权限/清理策略/杀毒软件拦截而报 `Could not create temporary directory`；onedir 模式直接加载同目录文件，不需要创建临时目录，可避免该错误。构建脚本也会自动清理旧的 `dist/ClapGame.exe` 单文件产物。
 
@@ -623,7 +628,7 @@ rem 作为客户端（WebView 桌面窗口）
 dist\ClapGame\ClapGame.exe client --name Alice --server-port 11451
 ```
 
-打包脚本直接调用 PyInstaller，不再使用 `build_tools/` 目录与多份 spec；已内嵌 `clapgame/online/static` 页面资源与 `clapgame/plugins`（示例插件），并收集 `clapgame` 全部子模块。客户端模式不打包 pywebview 依赖，默认使用系统 Edge / Chrome / Chromium 的 `--app` 应用窗口模式（Windows 11 自带 Edge），不可用时回退到默认浏览器。注意：PyInstaller 不支持跨平台交叉编译，Windows exe 必须在 Windows 环境中构建。
+打包脚本直接调用 PyInstaller，不再使用 `build_tools/` 目录与多份 spec；已内嵌 `clapgame/online/static` 页面资源与 `clapgame/plugins`（示例插件），并收集 `clapgame` 全部子模块。客户端模式已打包 `pywebview` 及其 `pythonnet` / `clr_loader` 依赖（Windows 使用 Edge WebView2 Runtime），与源码运行一致优先使用原生 WebView 窗口；pywebview 不可用时仍回退到系统 Edge / Chrome / Chromium 的 `--app` 应用窗口模式，再不可用才回退到默认浏览器。注意：PyInstaller 不支持跨平台交叉编译，Windows exe 必须在 Windows 环境中构建。
 
 ---
 

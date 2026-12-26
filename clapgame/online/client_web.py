@@ -681,6 +681,7 @@ class _ClientWebHandler(BaseHTTPRequestHandler):
         return payload
 
     def do_GET(self) -> None:
+        self.app.touch()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send_html()
@@ -692,6 +693,7 @@ class _ClientWebHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知路径: {path}"})
 
     def do_POST(self) -> None:
+        self.app.touch()
         path = urlparse(self.path).path
         try:
             payload = self._read_json()
@@ -748,6 +750,14 @@ class ClientWebServer:
         self._last_error: str | None = None
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self.last_request_time = time.time()
+        self.request_count = 0
+
+    def touch(self) -> None:
+        """记录最近一次页面请求时间（用于 Edge 应用窗口关闭后的空闲退出）。"""
+
+        self.last_request_time = time.time()
+        self.request_count += 1
 
     def start(self) -> None:
         self._httpd = _ClientHTTPServer((self.host, self.port), _ClientWebHandler)
@@ -970,9 +980,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"客户端 Web 界面已启动：{url}")
     if args.webview:
         try:
-            from .client_desktop import open_client_window
+            from .client_desktop import open_client_window, wait_for_webpage_idle
 
             mode = open_client_window(url)
+            if mode == "edge-app":
+                wait_for_webpage_idle(app)
             print(f"[WebView] 窗口已关闭（模式：{mode}）。")
         except KeyboardInterrupt:
             print("\n[WebView] 已关闭。")

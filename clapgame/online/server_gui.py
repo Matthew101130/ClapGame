@@ -14,7 +14,7 @@ import re
 import threading
 from typing import Any
 
-from ..core.plugins import discover_plugin_folders, load_plugin, plugins_dir
+from ..core.plugins import discover_plugins, load_plugin
 from .dpi import configure_tk_high_dpi, enable_windows_dpi_awareness
 from .server import OnlineGameServer
 
@@ -427,16 +427,26 @@ class ServerGuiApp:
                 pass
 
     def _discover_plugins(self) -> list[dict[str, str]]:
-        """列出 clapgame/plugins 下的插件（以及当前已选的外部插件）。"""
+        """运行中遍历 clapgame/plugins 下的插件文件夹（不读取插件根目录 __init__.py）。"""
 
         items: list[dict[str, str]] = []
         seen: set[str] = set()
         try:
-            folders = discover_plugin_folders(plugins_dir())
+            available = discover_plugins()
         except Exception:
-            folders = []
-        specs = [folder.name for folder in folders]
-        for spec in specs + [s for s in self.selected_plugins if s not in specs]:
+            available = []
+        for entry in available:
+            spec = entry["id"]
+            seen.add(spec)
+            items.append(
+                {
+                    "spec": spec,
+                    "name": entry["name"],
+                    "description": entry["description"] or "（无描述）",
+                }
+            )
+        # 当前已选中的外部插件（不在内置插件目录中）也一并列出。
+        for spec in self.selected_plugins:
             if spec in seen:
                 continue
             seen.add(spec)

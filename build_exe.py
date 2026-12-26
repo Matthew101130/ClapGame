@@ -5,8 +5,8 @@
     python build_exe.py
     python build_exe.py --skip-install
 
-产物：``dist/ClapGame/ClapGame.exe`` 与同目录下的 ``_internal`` 文件夹
-（必须放在一起整体分发）。采用 PyInstaller 的 onedir（文件夹）模式，
+产物：``dist/ClapGame/ClapGame.exe``、同目录下的 ``ClapGame.exe.config`` 与
+``_internal`` 文件夹（必须放在一起整体分发）。采用 PyInstaller 的 onedir（文件夹）模式，
 启动时不再需要向系统临时目录解压，可避免 onefile 模式在部分机器上报
 “Could not create temporary directory” 的问题。
 
@@ -29,6 +29,24 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 APP_NAME = "ClapGame"
 DIST_APP_DIR = PROJECT_ROOT / "dist" / APP_NAME
+
+# pythonnet 通过 .NET Framework 的 Assembly.LoadFrom 加载 Python.Runtime.dll。
+# 打包后的 exe 没有宿主配置，CLR 会以 0x80131515 拒绝加载该程序集
+# （Failed to resolve Python.Runtime.Loader.Initialize），导致 WebView 窗口无法创建。
+# CLR 只读取与 exe 同名的 .config，因此打包后需要在 exe 旁写入此文件。
+APP_CONFIG_CONTENT = """<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true" />
+  </runtime>
+</configuration>
+"""
+
+
+def write_app_config() -> Path:
+    path = DIST_APP_DIR / f"{APP_NAME}.exe.config"
+    path.write_text(APP_CONFIG_CONTENT, encoding="utf-8")
+    return path
 
 
 def run(command: list[str]) -> None:
@@ -75,6 +93,16 @@ def build_command() -> list[str]:
         f"{plugins_source}{separator}clapgame/plugins",
         "--collect-submodules",
         "clapgame",
+        "--collect-all",
+        "webview",
+        "--collect-all",
+        "pythonnet",
+        "--collect-all",
+        "clr_loader",
+        "--hidden-import",
+        "clr",
+        "--hidden-import",
+        "webview.platforms.winforms",
         "--hidden-import",
         "tkinter",
         "--hidden-import",
@@ -87,8 +115,6 @@ def build_command() -> list[str]:
         "tkinter.filedialog",
         "--hidden-import",
         "tkinter.simpledialog",
-        "--exclude-module",
-        "webview",
         str(PROJECT_ROOT / "clapgame" / "online" / "app.py"),
     ]
     return command
@@ -127,12 +153,16 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(DIST_APP_DIR, ignore_errors=True)
 
     run(build_command())
+    if (DIST_APP_DIR / f"{APP_NAME}.exe").is_file():
+        write_app_config()
 
     exe_path = DIST_APP_DIR / f"{APP_NAME}.exe"
+    config_path = DIST_APP_DIR / f"{APP_NAME}.exe.config"
     print("\n打包完成：")
     status = "存在" if exe_path.is_file() else "未生成"
     print(f"  {exe_path}（{status}）")
-    print("请整体分发 dist\\ClapGame 文件夹（包含 ClapGame.exe 与 _internal 目录）。")
+    print(f"  {config_path}（{'存在' if config_path.is_file() else '未生成'}）")
+    print("请整体分发 dist\\ClapGame 文件夹（包含 ClapGame.exe、ClapGame.exe.config 与 _internal 目录）。")
     print("运行示例：")
     print(r"  dist\ClapGame\ClapGame.exe")
     print(r"  dist\ClapGame\ClapGame.exe server --players 2 --knives 1 --plugin example")

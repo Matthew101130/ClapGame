@@ -1,7 +1,10 @@
 """插件协议与插件文件夹加载。
 
-每个插件是一个文件夹：文件夹内必须有 ``__init__.py``，并在其中导出
-``plugin`` 对象（实现 Plugin 协议）或 ``install(engine)`` 函数。
+插件结构：``clapgame/plugins`` 下的**每个文件夹就是一个独立插件**，
+插件根目录本身不需要（也不使用）``__init__.py``；每个插件文件夹内必须有
+``__init__.py``，并在其中导出 ``plugin`` 对象（实现 Plugin 协议）或
+``install(engine)`` 函数。服务端运行时遍历插件目录下的子文件夹来发现所有
+可启用的插件，并通过文件路径直接加载，而不导入插件根目录的包。
 """
 
 from __future__ import annotations
@@ -41,7 +44,7 @@ class FunctionPlugin:
 
 
 def plugins_dir() -> Path:
-    """内置插件目录：clapgame/plugins。"""
+    """内置插件目录：clapgame/plugins（只存放各个插件文件夹）。"""
 
     return Path(__file__).resolve().parent.parent / "plugins"
 
@@ -54,7 +57,11 @@ def is_plugin_folder(folder: str | Path) -> bool:
 
 
 def discover_plugin_folders(directory: str | Path) -> list[Path]:
-    """列出目录下所有插件文件夹，按文件夹名排序。"""
+    """遍历目录，列出所有可启用的插件文件夹（按文件夹名排序）。
+
+    只把包含 ``__init__.py`` 的子文件夹视为插件；插件根目录中的其他文件
+    不会被当作插件使用。
+    """
 
     root = Path(directory)
     if not root.is_dir():
@@ -63,6 +70,54 @@ def discover_plugin_folders(directory: str | Path) -> list[Path]:
         (child for child in root.iterdir() if is_plugin_folder(child)),
         key=lambda path: path.name,
     )
+
+
+def _plugin_description(plugin: Plugin, fallback: str = "（无描述）") -> str:
+    description = str(getattr(plugin, "description", "") or "").strip()
+    if description:
+        return description
+    installer = getattr(plugin, "installer", None)
+    doc = str(getattr(installer, "__doc__", "") or "").strip()
+    if doc:
+        return doc.splitlines()[0]
+    return fallback
+
+
+def discover_plugins(directory: str | Path | None = None) -> list[dict[str, str]]:
+    """遍历插件目录，返回所有可启用的插件信息列表。
+
+    每个条目包含：``id``（插件文件夹名）、``name``（插件名称）、
+    ``description``（插件描述）、``path``（文件夹路径）、``error``（加载错误，
+    可加载时为空字符串）。该函数只扫描插件目录下的子文件夹，不读取插件
+    根目录中的任何 ``__init__.py``。
+    """
+
+    root = Path(directory) if directory is not None else plugins_dir()
+    result: list[dict[str, str]] = []
+    for folder in discover_plugin_folders(root):
+        plugin_id = folder.name
+        try:
+            plugin = load_plugin(folder)
+            result.append(
+                {
+                    "id": plugin_id,
+                    "name": str(getattr(plugin, "name", plugin_id) or plugin_id),
+                    "description": _plugin_description(plugin),
+                    "path": str(folder),
+                    "error": "",
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - 单个插件失败不影响其他插件
+            result.append(
+                {
+                    "id": plugin_id,
+                    "name": plugin_id,
+                    "description": f"（加载失败：{exc}）",
+                    "path": str(folder),
+                    "error": str(exc),
+                }
+            )
+    return result
 
 
 def _plugin_from_module(module: ModuleType, name: str) -> Plugin:
@@ -83,16 +138,18 @@ def _plugin_from_module(module: ModuleType, name: str) -> Plugin:
     )
 
 
-def _load_builtin_package(folder: Path, name: str) -> ModuleType:
-    module_name = f"clapgame.plugins.{folder.name}"
-    try:
-        return importlib.import_module(module_name)
-    except Exception as exc:
-        raise PluginLoadError(f"加载插件 {name} 失败: {exc}") from exc
-
-
 def _load_folder_by_path(folder: Path, name: str) -> ModuleType:
-    module_name = f"_clapgame_plugin_{name}"
+    """通过文件路径直接加载插件文件夹的 ``__init__.py``（不导入插件根包）。"""
+
+    # 内置插件保留 ``clapgame.plugins.<folder>`` 的模块名，以支持相对导入；
+    # 外部插件使用独立的合成模块名。
+    resolved = folder.resolve()
+    try:
+        resolved.relative_to(plugins_dir().resolve())
+        module_name = f"clapgame.plugins.{folder.name}"
+    except ValueError:
+        module_name = f"_clapgame_plugin_{name}"
+
     spec = importlib.util.spec_from_file_location(
         module_name,
         folder / "__init__.py",
@@ -102,11 +159,15 @@ def _load_folder_by_path(folder: Path, name: str) -> ModuleType:
         raise PluginLoadError(f"无法加载插件文件夹: {folder}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
+    previous_dont_write = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     try:
         spec.loader.exec_module(module)
     except Exception as exc:
         sys.modules.pop(module_name, None)
         raise PluginLoadError(f"加载插件 {name} 失败: {exc}") from exc
+    finally:
+        sys.dont_write_bytecode = previous_dont_write
     return module
 
 
@@ -114,9 +175,9 @@ def load_plugin(target: str | Path) -> Plugin:
     """加载插件并返回插件对象。
 
     ``target`` 支持：
-    - ``clapgame/plugins`` 下的插件文件夹名（如 ``"example"``）；
+    - 插件目录下的插件文件夹名（如 ``"example"``）；
     - 插件文件夹路径（``str`` 或 ``Path``）；
-    - 点分模块名。
+    - 点分模块名（兼容旧用法）。
     """
 
     if isinstance(target, Path):
@@ -125,8 +186,8 @@ def load_plugin(target: str | Path) -> Plugin:
         candidate = Path(target)
         if candidate.exists():
             folder = candidate
-        elif (plugins_dir() / target).is_dir():
-            folder = plugins_dir() / target
+        elif (plugins_dir() / str(target)).is_dir():
+            folder = plugins_dir() / str(target)
         else:
             try:
                 module = importlib.import_module(target)
@@ -139,11 +200,5 @@ def load_plugin(target: str | Path) -> Plugin:
     if not (folder / "__init__.py").is_file():
         raise PluginLoadError(f"插件文件夹缺少 __init__.py: {folder}")
 
-    resolved = folder.resolve()
-    try:
-        resolved.relative_to(plugins_dir().resolve())
-    except ValueError:
-        module = _load_folder_by_path(resolved, folder.name)
-    else:
-        module = _load_builtin_package(resolved, folder.name)
+    module = _load_folder_by_path(folder, folder.name)
     return _plugin_from_module(module, folder.name)
