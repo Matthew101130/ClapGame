@@ -24,6 +24,7 @@ class EventPhase(Enum):
     DEFENSE_APPLIED = "defense_applied"
     FINAL_DAMAGE = "final_damage"
     DAMAGE_APPLIED = "damage_applied"
+    REVIVE = "revive"
     DEATHS_RESOLVED = "deaths_resolved"
     TURN_END = "turn_end"
 

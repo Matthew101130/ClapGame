@@ -27,7 +27,7 @@ class GameSessionTests(unittest.TestCase):
         )
         self.assertEqual(state["turn"], 0)
         self.assertFalse(state["can_resolve"])
-        self.assertEqual(len(state["skills"]), 10)
+        self.assertEqual(len(state["skills"]), 14)
         skill_ids = {skill["skill_id"] for skill in state["skills"]}
         for skill_id in (
             "discharge",
@@ -107,6 +107,46 @@ class GameSessionTests(unittest.TestCase):
         history = state["history"][0]
         self.assertTrue(history["actions"]["A"]["use_self_damage"])
         self.assertEqual(history["packets"][0]["damage_type"], "self")
+
+    def test_submit_accepts_params_and_exposes_param_costs(self):
+        session = GameSession(player_count=3, starting_knives=2)
+        skills = {skill["skill_id"]: skill for skill in session.state()["skills"]}
+        self.assertEqual(skills["kill"]["cost"]["param_costs"]["fish"], "fish")
+        self.assertTrue(skills["eat_fish"]["usable_when_dead"])
+        self.assertFalse(skills["kill"]["usable_when_dead"])
+
+        session.engine.players["A"].add_resource("fish", 1)
+        state = session.submit(
+            "A",
+            "杀",
+            targets=["B"],
+            params={"fish": 1},
+        )
+        self.assertEqual(state["players"][0]["pending"]["params"], {"fish": 1})
+
+    def test_dead_player_can_submit_eat_fish(self):
+        session = GameSession(player_count=3, starting_knives=2)
+
+        session.submit("B", "杀", targets=["A"], amount=1)
+        session.submit("A", "买刀")
+        session.submit("C", "买刀")
+        state = session.resolve()
+        self.assertFalse(state["players"][0]["alive"])
+
+        session.engine.players["A"].add_resource("roast_fish", 1)
+        state = session.submit("A", "吃鱼")
+        self.assertIsNotNone(state["players"][0]["pending"])
+        self.assertEqual(state["players"][0]["pending"]["skill_id"], "eat_fish")
+
+        session.submit("B", "买刀")
+        session.submit("C", "买刀")
+        state = session.resolve()
+        self.assertTrue(state["players"][0]["alive"])
+        self.assertEqual(state["players"][0]["hp"], 1)
+        self.assertEqual(
+            state["history"][-1]["revives"][0]["reason"],
+            "skill",
+        )
 
     def test_non_damage_skill_rejects_use_self_damage(self):
         session = GameSession(player_count=2, starting_knives=1)
@@ -239,6 +279,40 @@ class WebServerTests(unittest.TestCase):
                 {"player_count": 0},
             )
         self.assertEqual(caught.exception.code, 400)
+
+    def test_params_through_http_api(self):
+        self._request(
+            "/api/new",
+            {"player_count": 2, "starting_knives": 0, "starting_electricity": 0},
+        )
+        self.server.session.engine.players["A"].add_resource("fish", 1)
+        self.server.session.engine.players["A"].add_resource("knives", 1)
+
+        status, body = self._request(
+            "/api/submit",
+            {
+                "player_id": "A",
+                "skill_id": "杀",
+                "targets": ["B"],
+                "amount": 1,
+                "params": {"fish": 1},
+            },
+        )
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertEqual(state["players"][0]["pending"]["params"], {"fish": 1})
+
+        self._request(
+            "/api/submit",
+            {"player_id": "B", "skill_id": "买刀"},
+        )
+        status, body = self._request("/api/resolve", {})
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertFalse(state["players"][1]["alive"])
+        self.assertEqual(state["history"][0]["final_segments"]["B"], [2])
+        self.assertEqual(state["history"][0]["hp_loss"]["B"], 1)
+        self.assertEqual(state["winner"], "A")
 
     def test_use_self_damage_through_http_api(self):
         self._request(

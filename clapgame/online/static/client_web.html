@@ -117,8 +117,12 @@
   .panel-head .meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
   .panel-body { padding: 13px 16px 15px; }
 
-  .seat { padding: 9px 0; border-bottom: 1px dashed var(--line); }
-  .seat:last-child { border-bottom: 0; padding-bottom: 0; }
+  .seat-tip { padding: 8px 16px 0; font-size: 12px; color: var(--muted); }
+  .seat { padding: 8px 10px; margin: 0 -10px; border-radius: 10px; border-bottom: 1px dashed var(--line); cursor: pointer; }
+  .seat:hover { background: rgba(23, 51, 52, .65); }
+  .seat.active { background: rgba(242, 184, 75, .12); outline: 1px solid rgba(242, 184, 75, .4); }
+  .seat:focus-visible { outline: 2px solid rgba(242, 184, 75, .75); outline-offset: 1px; }
+  .seat:last-child { border-bottom: 0; }
   .seat-top { display: flex; align-items: center; gap: 8px; }
   .seat-id { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--amber); overflow-wrap: anywhere; }
   .seat-me { font-size: 11px; color: var(--blue); border: 1px solid rgba(124, 196, 214, .45); border-radius: 999px; padding: 0 6px; }
@@ -251,6 +255,40 @@
   .resource-cell .count { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--amber); margin-top: 2px; }
   .resource-cell.zero .count { color: #5f7f79; }
 
+  /* 玩家详情浮层：点击左侧玩家席位后在右侧弹出，浮于原界面之上 */
+  .player-detail-float {
+    position: fixed; top: 88px; right: 24px; z-index: 35;
+    width: 340px; max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 120px); overflow-y: auto;
+    border: 1px solid rgba(242, 184, 75, .55); border-radius: 16px;
+    background: rgba(17, 40, 41, .97); box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
+  }
+  .player-detail-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 14px 11px; border-bottom: 1px solid var(--line);
+    background: rgba(23, 51, 52, .75);
+  }
+  .player-detail-head h3 { margin: 0; font-family: var(--serif); font-size: 18px; color: var(--amber); overflow-wrap: anywhere; }
+  .player-detail-close {
+    flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; padding: 0;
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    font-size: 18px; line-height: 1;
+  }
+  .player-detail-close:hover { color: var(--ink); border-color: var(--muted); }
+  .player-detail-body { padding: 12px 14px 14px; font-size: 13px; }
+  .detail-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px dashed rgba(43, 76, 75, .55); }
+  .detail-row .k { color: var(--muted); font-size: 12px; }
+  .detail-row .v { font-family: var(--mono); color: var(--ink); text-align: right; }
+  .detail-row .v .tag { font-family: var(--sans); }
+  .detail-subtitle { margin: 12px 0 8px; font-family: var(--serif); font-size: 14px; color: var(--ink); }
+  .detail-res-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .detail-res-item {
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+    background: rgba(23, 51, 52, .4); display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  }
+  .detail-res-item .name { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .detail-res-item .count { font-family: var(--mono); font-size: 18px; font-weight: 700; color: var(--amber); }
+
   /* 总结果新页面 */
   .result-screen {
     border: 1px solid var(--line); border-radius: 16px; background: var(--panel);
@@ -296,6 +334,7 @@
     .result-screen { padding: 22px 20px 26px; }
     .result-verdict { font-size: 36px; }
     .resource-grid { gap: 8px; padding: 2px 12px 14px; }
+    .player-detail-float { right: 16px; top: 72px; width: auto; left: 16px; }
   }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
@@ -340,6 +379,7 @@
           <h2>玩家席位</h2>
           <span class="meta" id="players-meta">0 / 0</span>
         </div>
+        <div class="seat-tip">点击玩家查看详情与资源</div>
         <div class="panel-body" id="players-box"><div class="empty">尚未连接服务端。</div></div>
       </section>
 
@@ -400,10 +440,18 @@
   <section class="result-screen" id="result-screen" hidden></section>
 </div>
 
+<div class="player-detail-float" id="player-detail" role="dialog" aria-modal="false" aria-label="玩家详细信息" hidden>
+  <div class="player-detail-head">
+    <h3 id="player-detail-title">玩家详情</h3>
+    <button class="player-detail-close" id="player-detail-close" type="button" aria-label="关闭玩家详情" title="关闭">×</button>
+  </div>
+  <div class="player-detail-body" id="player-detail-body"></div>
+</div>
+
 <div class="death-overlay" id="death-overlay" hidden>
   <div class="death-card" role="alert">
     <h2>你已死亡</h2>
-    <p>你已出局，本局结束前无法再出招。可以继续观战，等待本局最终结果。</p>
+    <p>你已出局。若持有烤鱼，仍可在出招区使用「吃鱼」复活（须在其他存活玩家全部提交前完成）；否则可以继续观战，等待本局最终结果。</p>
     <button class="btn ghost" id="death-dismiss" type="button">继续观战</button>
   </div>
 </div>
@@ -417,13 +465,14 @@
     playing: "游戏进行", finished: "游戏结束", closed: "已关闭"
   };
   var snap = null;
-  var draft = { skillId: null, targets: [], amount: null, useSelfDamage: false, turn: null, playerId: null };
+  var draft = { skillId: null, targets: [], amount: null, params: {}, useSelfDamage: false, turn: null, playerId: null };
   var lastStageKey = null;
   var lastEventsKey = "";
   var lastResultScreenKey = null;
   var lastRoundScreenKey = null;
   var roundContinueBusy = false;
   var resourcesExpanded = false;
+  var selectedPlayerId = null;
   var deathAlertShown = false;
   var busy = false;
 
@@ -477,10 +526,32 @@
     return findPlayer(snap);
   }
 
+  function resourceLabel(resource) {
+    var names = (snap && snap.state && snap.state.resource_names) || {};
+    return names[resource] || resource;
+  }
+
+  function visibleParamKeys(skill) {
+    var cost = (skill && skill.cost) || {};
+    var result = [];
+    Object.keys(cost.param_costs || {}).forEach(function (key) {
+      if (cost.param_costs[key] === cost.amount_resource) { return; }
+      result.push(key);
+    });
+    return result;
+  }
+
+  function skillsForPlayer(data, player) {
+    var skills = (data.state && data.state.skills) || [];
+    if (!player || player.alive) { return skills; }
+    return skills.filter(function (item) { return !!item.usable_when_dead; });
+  }
+
   function resetDraftForTurn() {
     draft.skillId = null;
     draft.targets = [];
     draft.amount = null;
+    draft.params = {};
     draft.useSelfDamage = false;
     draft.turn = snap && snap.state ? snap.state.turn : null;
     draft.playerId = snap ? snap.player_id : null;
@@ -533,10 +604,10 @@
         var meta = "";
         if (sp) {
           tags += sp.alive ? '<span class="tag alive">存活</span>' : '<span class="tag dead">死亡</span>';
-          var res = (sp.resource_items || []).map(function (item) { return item.name + " " + item.amount; }).join("、") || "无资源";
-          meta = "生命 " + sp.hp + "/" + sp.max_hp + " · " + res;
+          meta = "生命 " + sp.hp + "/" + sp.max_hp + " · 复活 " + (sp.revive_count || 0);
         }
-        return '<div class="seat"><div class="seat-top"><span class="seat-id">' + esc(pid) + '</span>' + tags + '</div>' +
+        return '<div class="seat' + (pid === selectedPlayerId ? " active" : "") + '" data-player-id="' + esc(pid) +
+          '" role="button" tabindex="0" title="点击查看玩家详情"><div class="seat-top"><span class="seat-id">' + esc(pid) + '</span>' + tags + '</div>' +
           (meta ? '<div class="seat-meta">' + esc(meta) + '</div>' : '') + '</div>';
       }).join("");
     }
@@ -641,28 +712,36 @@
 
     if (!player) {
       html += '<div class="empty">等待服务端状态……</div>';
-    } else if (!alive) {
+    } else if (!alive && !skillsForPlayer(data, player).length) {
       html += '<div class="dead-box">你已死亡，等待本局结束。其他玩家继续出招，结算前不会显示他们是否已经提交。</div>';
+    } else if (!alive && submitted) {
+      html += '<div class="pending-box">' + (data.action_confirmed ? "出招已提交，等待其他玩家……" : "正在提交出招……") +
+        '<br><span class="hint">你正在等待复活/等待本轮结算。结算前不会显示其他玩家是否已经提交技能。</span></div>';
     } else if (submitted) {
       html += '<div class="pending-box">' + (data.action_confirmed ? "出招已提交，等待其他玩家……" : "正在提交出招……") +
         '<br><span class="hint">出招相互保密：结算前不会显示其他玩家是否已经提交技能。</span></div>';
     } else {
+      if (!alive) {
+        html += '<div class="dead-box">你已死亡；若持有烤鱼，可在下方使用「吃鱼」尝试复活。</div>';
+      }
       html += '<form class="action-form" id="action-form" autocomplete="off">' + buildFormHtml(data, st, player) + '</form>';
     }
     html += buildResultHtml(data);
     html += '</div>';
     stage.innerHTML = html;
 
-    if (alive && !submitted) { bindActionForm(data); }
+    if (player && !submitted) { bindActionForm(data); }
   }
 
   function buildFormHtml(data, st, player) {
-    var skills = st.skills || [];
+    var skills = skillsForPlayer(data, player);
     if (!skills.length) { return '<div class="empty">服务端未提供可用技能。</div>'; }
-    if (!draft.skillId || !skillById(draft.skillId)) {
+    if (!draft.skillId || !skillById(draft.skillId) ||
+        !skills.some(function (item) { return item.skill_id === draft.skillId; })) {
       draft.skillId = skills[0].skill_id;
       draft.targets = [];
       draft.amount = null;
+      draft.params = {};
       draft.useSelfDamage = false;
     }
     var skill = skillById(draft.skillId);
@@ -697,12 +776,21 @@
     if (cost.amount_resource) {
       var min = cost.amount_minimum || 0;
       if (draft.amount == null) { draft.amount = min; }
-      var resName = cost.amount_resource === "knives" ? "刀" : (cost.amount_resource === "electricity" ? "电" : cost.amount_resource);
-      html += '<div class="form-row"><span class="row-label">数量</span><label class="inline">消耗' + esc(resName) +
+      var resName = resourceLabel(cost.amount_resource);
+      html += '<div class="form-row"><span class="row-label">数量</span><label class="inline">' + esc(resName) +
         ' <input id="amount-input" type="number" min="' + min + '" value="' + esc(draft.amount) + '"></label></div>';
     } else {
       draft.amount = 0;
     }
+
+    visibleParamKeys(skill).forEach(function (key) {
+      if (!draft.params) { draft.params = {}; }
+      if (draft.params[key] == null) { draft.params[key] = 0; }
+      var paramResource = (cost.param_costs || {})[key];
+      html += '<div class="form-row"><span class="row-label">' + esc(resourceLabel(paramResource)) + '</span>' +
+        '<label class="inline">数量 <input class="param-input" data-param="' + esc(key) +
+        '" type="number" min="0" value="' + esc(draft.params[key]) + '"></label></div>';
+    });
 
     var canSelf = skill.supports_self_damage || skill.skill_type === "伤害";
     if (canSelf) {
@@ -727,6 +815,7 @@
         draft.skillId = select.value;
         draft.targets = [];
         draft.amount = null;
+        draft.params = {};
         draft.useSelfDamage = false;
         renderStage(snap);
       });
@@ -749,6 +838,14 @@
         draft.amount = isNaN(parsed) ? null : parsed;
       });
     }
+    var paramInputs = document.querySelectorAll(".param-input");
+    Array.prototype.forEach.call(paramInputs, function (input) {
+      input.addEventListener("input", function () {
+        var parsed = parseInt(input.value, 10);
+        if (!draft.params) { draft.params = {}; }
+        draft.params[input.getAttribute("data-param")] = isNaN(parsed) ? 0 : parsed;
+      });
+    });
     var selfCheck = $("self-check");
     if (selfCheck) {
       selfCheck.addEventListener("change", function () {
@@ -776,6 +873,15 @@
     stage.innerHTML = html;
   }
 
+  function actionParamsText(action) {
+    var params = (action && action.params) || {};
+    var pieces = [];
+    Object.keys(params).forEach(function (key) {
+      if (params[key]) { pieces.push(resourceLabel(key) + " " + params[key]); }
+    });
+    return pieces.length ? " · " + pieces.join("、") : "";
+  }
+
   function buildResultHtml(data) {
     var lr = data.last_result;
     if (!lr) { return ""; }
@@ -789,7 +895,7 @@
         var targets = (a.targets || []).length ? " → " + esc(a.targets.join(", ")) : "";
         var selfText = a.use_self_damage ? " · 使用自伤" : "";
         return '<li><strong>' + esc(pid) + '</strong>：' + esc(a.name) + '（' + esc(a.skill_id) + '）' +
-          targets + ' · 数量 ' + esc(a.amount) + selfText + '</li>';
+          targets + ' · 数量 ' + esc(a.amount) + esc(actionParamsText(a)) + selfText + '</li>';
       }).join("") + '</ul></div>';
     }
     var fd = r.final_damage || {};
@@ -874,7 +980,8 @@
   }
 
   var RESOURCE_ORDER = [
-    ["knives", "刀"], ["electricity", "电"], ["wormhole", "虫洞"],
+    ["knives", "刀"], ["electricity", "电"], ["fish", "鱼"],
+    ["ice_fish", "冰鱼"], ["roast_fish", "烤鱼"], ["wormhole", "虫洞"],
     ["black_hole", "黑洞"], ["quasar", "类星体"]
   ];
 
@@ -907,6 +1014,86 @@
     }).join("");
   }
 
+  function findStatePlayer(data, pid) {
+    var list = (data && data.state && data.state.players) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === pid) { return list[i]; }
+    }
+    return null;
+  }
+
+  function playerDetailResourcesHtml(data, sp) {
+    var raw = sp.resources || {};
+    var names = (data.state && data.state.resource_names) || {};
+    var entries = [];
+    Object.keys(raw).forEach(function (key) {
+      var amount = Number(raw[key]) || 0;
+      if (amount === 0) { return; }
+      entries.push({ name: names[key] || key, amount: amount });
+    });
+    if (!Object.keys(raw).length && (sp.resource_items || []).length) {
+      (sp.resource_items || []).forEach(function (item) {
+        if (item.amount) { entries.push({ name: item.name, amount: item.amount }); }
+      });
+    }
+    if (!entries.length) { return '<div class="hint">暂无数量不为 0 的资源。</div>'; }
+    return '<div class="detail-res-grid">' + entries.map(function (entry) {
+      return '<div class="detail-res-item"><span class="name">' + esc(entry.name) + '</span><span class="count">' + esc(entry.amount) + '</span></div>';
+    }).join("") + '</div>';
+  }
+
+  function renderPlayerDetail(data) {
+    var box = $("player-detail");
+    if (!selectedPlayerId) {
+      box.hidden = true;
+      return;
+    }
+    var sp = findStatePlayer(data, selectedPlayerId);
+    var inRoster = (data.players || []).indexOf(selectedPlayerId) !== -1;
+    if (!inRoster && !sp) {
+      selectedPlayerId = null;
+      box.hidden = true;
+      return;
+    }
+    $("player-detail-title").textContent = "玩家 " + selectedPlayerId +
+      (selectedPlayerId === data.player_id ? "（你）" : "");
+    var html = "";
+    if (sp) {
+      var tags = sp.alive ? '<span class="tag alive">存活</span>' : '<span class="tag dead">死亡</span>';
+      if (data.phase === "ready" || data.phase === "lobby") {
+        tags += (data.ready_players || []).indexOf(selectedPlayerId) !== -1
+          ? '<span class="tag ready">已准备</span>' : '<span class="tag">未准备</span>';
+      }
+      html += '<div class="detail-row"><span class="k">状态</span><span class="v">' + tags + '</span></div>' +
+        '<div class="detail-row"><span class="k">生命值</span><span class="v">' + esc(sp.hp) + ' / ' + esc(sp.max_hp) + '</span></div>' +
+        '<div class="detail-row"><span class="k">复活次数</span><span class="v">' + esc(sp.revive_count || 0) + '</span></div>' +
+        '<div class="detail-subtitle">资源（数量为 0 的不显示）</div>' +
+        playerDetailResourcesHtml(data, sp);
+    } else {
+      var readyText = "";
+      if (data.phase === "ready" || data.phase === "lobby") {
+        readyText = (data.ready_players || []).indexOf(selectedPlayerId) !== -1 ? "已准备" : "未准备";
+      }
+      html += (readyText ? '<div class="detail-row"><span class="k">准备状态</span><span class="v">' + readyText + '</span></div>' : '') +
+        '<div class="hint" style="margin-top:8px">对局开始后显示生命值、复活次数与资源信息。</div>';
+    }
+    $("player-detail-body").innerHTML = html;
+    box.hidden = false;
+  }
+
+  function closePlayerDetail() {
+    if (!selectedPlayerId) { return; }
+    selectedPlayerId = null;
+    renderPlayerDetail(snap || {});
+    renderRail(snap || {});
+  }
+
+  function togglePlayerDetail(pid) {
+    selectedPlayerId = (selectedPlayerId === pid) ? null : pid;
+    renderPlayerDetail(snap || {});
+    renderRail(snap || {});
+  }
+
   function updateRoundCountdown(data) {
     var el = $("round-countdown");
     if (!el) { return; }
@@ -935,7 +1122,7 @@
       var targets = (a.targets || []).length ? " → " + esc(a.targets.join(", ")) : "";
       var selfText = a.use_self_damage ? " · 使用自伤" : "";
       return '<li><strong>' + esc(pid) + '</strong>：' + esc(a.name) + '（' + esc(a.skill_id) + '）' +
-        targets + ' · 数量 ' + esc(a.amount) + selfText + '</li>';
+        targets + ' · 数量 ' + esc(a.amount) + esc(actionParamsText(a)) + selfText + '</li>';
     }).join("") + '</ul></div>' : '<div class="hint">本回合无出招记录。</div>';
 
     var fd = r.final_damage || {};
@@ -1156,6 +1343,10 @@
       var showRound = !!data.show_round_result_screen;
       var showResult = !showRound && !!data.show_result_screen;
       var showGrid = !showRound && !showResult;
+      if (!showGrid && selectedPlayerId) {
+        selectedPlayerId = null;
+        renderPlayerDetail(data);
+      }
       var grid = document.querySelector(".grid");
       var connectBar = document.querySelector(".connect-bar");
       var resultScreen = $("result-screen");
@@ -1181,6 +1372,7 @@
           resultScreen.innerHTML = "";
           renderLife(data);
           renderResources(data);
+          renderPlayerDetail(data);
           var key = stageKey(data);
           if (force || key !== lastStageKey) {
             lastStageKey = key;
@@ -1220,6 +1412,7 @@
       await api("/api/connect", { host: host, port: port, name: name });
       lastStageKey = null;
       lastEventsKey = "";
+      selectedPlayerId = null;
       resetDraftForTurn();
       setBanner("");
     } catch (err) {
@@ -1234,6 +1427,8 @@
     try {
       await api("/api/disconnect", {});
       snap = null;
+      selectedPlayerId = null;
+      renderPlayerDetail({});
       lastStageKey = null;
       lastEventsKey = "";
       resetDraftForTurn();
@@ -1260,10 +1455,15 @@
     var button = $("action-submit");
     if (button) { button.disabled = true; }
     try {
+      var params = {};
+      visibleParamKeys(skill).forEach(function (key) {
+        params[key] = (draft.params && draft.params[key]) || 0;
+      });
       var payload = {
         skill_id: draft.skillId,
         targets: draft.targets.slice(),
         amount: skill.cost && skill.cost.amount_resource ? (draft.amount == null ? skill.cost.amount_minimum : draft.amount) : 0,
+        params: params,
         use_self_damage: !!(draft.useSelfDamage && (skill.supports_self_damage || skill.skill_type === "伤害"))
       };
       snap = await api("/api/action", payload);
@@ -1286,6 +1486,37 @@
   });
   $("death-dismiss").addEventListener("click", function () {
     $("death-overlay").hidden = true;
+  });
+  $("players-box").addEventListener("click", function (event) {
+    var target = event.target;
+    var seat = target && target.closest ? target.closest(".seat") : null;
+    if (!seat) { return; }
+    event.stopPropagation();
+    var pid = seat.getAttribute("data-player-id");
+    if (pid) { togglePlayerDetail(pid); }
+  });
+  $("players-box").addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" && event.key !== " ") { return; }
+    var target = event.target;
+    var seat = target && target.closest ? target.closest(".seat") : null;
+    if (!seat) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    var pid = seat.getAttribute("data-player-id");
+    if (pid) { togglePlayerDetail(pid); }
+  });
+  $("player-detail-close").addEventListener("click", function (event) {
+    event.stopPropagation();
+    closePlayerDetail();
+  });
+  document.addEventListener("click", function (event) {
+    if (!selectedPlayerId) { return; }
+    var target = event.target;
+    if (target && target.closest && target.closest("#player-detail")) { return; }
+    closePlayerDetail();
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") { closePlayerDetail(); }
   });
 
   async function init() {

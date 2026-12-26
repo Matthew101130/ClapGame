@@ -745,6 +745,20 @@ class OnlineGameServer:
             )
             return
 
+        params = payload.get("params", {})
+        if params is None:
+            params = {}
+        if not isinstance(params, dict) or not all(
+            isinstance(key, str) for key in params
+        ):
+            await self._send_error(
+                conn,
+                "INVALID_ACTION",
+                "params 必须是键为字符串的对象",
+                fatal=False,
+            )
+            return
+
         use_self_damage = payload.get("use_self_damage", False)
         self_damage = payload.get("self_damage")
         if not isinstance(use_self_damage, bool):
@@ -764,6 +778,7 @@ class OnlineGameServer:
                 skill_id,
                 list(targets),
                 amount,
+                params=params,
                 use_self_damage=use_self_damage,
                 self_damage=self_damage,
             )

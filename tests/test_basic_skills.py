@@ -409,8 +409,12 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"))
         expected = {
             "买刀": SKILL_TYPE_BASIC_RESOURCE,
+            "买鱼": SKILL_TYPE_BASIC_RESOURCE,
             "充电": SKILL_TYPE_BASIC_RESOURCE,
             "杀": SKILL_TYPE_DAMAGE,
+            "冰冻": SKILL_TYPE_OTHER,
+            "烤鱼": SKILL_TYPE_OTHER,
+            "吃鱼": SKILL_TYPE_OTHER,
             "放电": SKILL_TYPE_DAMAGE,
             "黑洞": SKILL_TYPE_DAMAGE,
             "类星体": SKILL_TYPE_DAMAGE,

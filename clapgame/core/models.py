@@ -16,6 +16,9 @@ RESOURCE_ELECTRICITY = "electricity"
 RESOURCE_WORMHOLE = "wormhole"
 RESOURCE_BLACK_HOLE = "black_hole"
 RESOURCE_QUASAR = "quasar"
+RESOURCE_FISH = "fish"
+RESOURCE_ICE_FISH = "ice_fish"
+RESOURCE_ROAST_FISH = "roast_fish"
 
 RESOURCE_DISPLAY_NAMES: dict[str, str] = {
     RESOURCE_KNIVES: "刀",
@@ -23,6 +26,9 @@ RESOURCE_DISPLAY_NAMES: dict[str, str] = {
     RESOURCE_WORMHOLE: "虫洞",
     RESOURCE_BLACK_HOLE: "黑洞",
     RESOURCE_QUASAR: "类星体",
+    RESOURCE_FISH: "鱼",
+    RESOURCE_ICE_FISH: "冰鱼",
+    RESOURCE_ROAST_FISH: "烤鱼",
 }
 
 DAMAGE_NONE = "none"
@@ -65,6 +71,8 @@ class PlayerState:
         default_factory=lambda: {RESOURCE_KNIVES: 0, RESOURCE_ELECTRICITY: 0}
     )
     alive: bool = True
+    revive_count: int = 0
+    flags: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.player_id, str) or not self.player_id:
@@ -86,6 +94,16 @@ class PlayerState:
                 raise ValueError("资源名称不能为空")
             if not isinstance(amount, int) or isinstance(amount, bool) or amount < 0:
                 raise ValueError("资源数量必须是非负整数")
+        if (
+            not isinstance(self.revive_count, int)
+            or isinstance(self.revive_count, bool)
+            or self.revive_count < 0
+        ):
+            raise ValueError("复活次数必须是非负整数")
+        if self.flags is None:
+            self.flags = {}
+        elif not isinstance(self.flags, dict):
+            self.flags = dict(self.flags)
         self.alive = self.hp > 0
 
     def get_resource(self, resource: str) -> int:
@@ -234,11 +252,18 @@ class DamagePacket:
 
 @dataclass(frozen=True)
 class CostSpec:
-    """技能消耗定义：固定消耗 + 按 Action.amount 计费的数量型消耗。"""
+    """技能消耗定义。
+
+    消耗来源包括：``fixed`` 固定消耗、按 ``Action.amount`` 计费的数量型消耗，
+    以及按 ``Action.params`` 中指定键计费的参数型消耗。参数型消耗可以声明
+    别名（例如 ``n`` / ``鱼`` 都映射到规范参数 ``fish``），方便不同前端输入。
+    """
 
     fixed: Mapping[str, int] = field(default_factory=dict)
     amount_resource: str | None = None
     amount_minimum: int = 0
+    param_costs: Mapping[str, str] = field(default_factory=dict)
+    param_aliases: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         fixed = dict(self.fixed)
@@ -259,6 +284,58 @@ class CostSpec:
             raise ValueError("amount_minimum 必须是非负整数")
         if self.amount_resource is None and self.amount_minimum != 0:
             raise ValueError("没有 amount_resource 时 amount_minimum 必须为 0")
+        param_costs = dict(self.param_costs)
+        for key, resource in param_costs.items():
+            if not isinstance(key, str) or not key:
+                raise ValueError("参数型消耗的参数名不能为空")
+            if not isinstance(resource, str) or not resource:
+                raise ValueError("参数型消耗的资源名不能为空")
+        object.__setattr__(self, "param_costs", param_costs)
+        param_aliases = dict(self.param_aliases)
+        for alias, canonical in param_aliases.items():
+            if not isinstance(alias, str) or not alias:
+                raise ValueError("参数别名不能为空")
+            if canonical not in param_costs:
+                raise ValueError(
+                    f"参数别名 {alias!r} 指向了未声明的参数型消耗 {canonical!r}"
+                )
+        object.__setattr__(self, "param_aliases", param_aliases)
+
+    def _canonical_param_key(self, key: str) -> str | None:
+        if key in self.param_costs:
+            return key
+        return self.param_aliases.get(key)
+
+    def normalize_params(
+        self, params: Mapping[str, Any] | None
+    ) -> dict[str, int]:
+        """把动作参数规范化为本技能声明的参数型消耗键与数量。
+
+        未声明的参数会被忽略（技能可在 ``params`` 中携带自己的扩展数据）；
+        与消耗相关的参数值必须是非负整数。同时提供规范名与别名时，两者必须一致。
+        """
+
+        if not params:
+            return {}
+        result: dict[str, int] = {}
+        for key, value in params.items():
+            canonical = self._canonical_param_key(key)
+            if canonical is None:
+                continue
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 0
+            ):
+                raise InvalidActionError(
+                    f"参数 {key!r} 必须是非负整数，当前为 {value!r}"
+                )
+            if canonical in result and result[canonical] != value:
+                raise InvalidActionError(
+                    f"参数 {key!r} 与同一消耗项的其他写法取值不一致"
+                )
+            result[canonical] = value
+        return result
 
     def cost_for(self, action: Action) -> dict[str, int]:
         cost = dict(self.fixed)
@@ -270,6 +347,10 @@ class CostSpec:
             cost[self.amount_resource] = (
                 cost.get(self.amount_resource, 0) + action.amount
             )
+        for key, value in self.normalize_params(action.params).items():
+            resource = self.param_costs[key]
+            if value:
+                cost[resource] = cost.get(resource, 0) + value
         return cost
 
 
@@ -343,6 +424,7 @@ class SkillMetadata:
     ``skill_type`` 用于技能类型标注：``购买基础资源``、``伤害`` 或 ``其他``。
     只有类型为 ``伤害`` 的技能可以在提交时选择“使用自伤”。未显式标注时，
     ``damage_type`` 为普通伤害或自伤的技能自动归为 ``伤害``，其余归为 ``其他``。
+    ``usable_when_dead`` 为真时允许已死亡玩家提交该技能（初始技能中用于“吃鱼”）。
     """
 
     skill_id: str
@@ -353,6 +435,7 @@ class SkillMetadata:
     phase: ResolutionPhase = ResolutionPhase.PREPARE
     damage_type: str = DAMAGE_NONE
     skill_type: str | None = None
+    usable_when_dead: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.skill_id, str) or not self.skill_id:
@@ -374,6 +457,48 @@ class SkillMetadata:
         if not isinstance(skill_type, str) or not skill_type:
             raise ValueError("skill_type 不能为空")
         object.__setattr__(self, "skill_type", skill_type)
+        if not isinstance(self.usable_when_dead, bool):
+            raise ValueError("usable_when_dead 必须是布尔值")
+
+
+@dataclass
+class ReviveRequest:
+    """一次待处理的复活请求（技能或核心濒死流程均可发起）。"""
+
+    player_id: str
+    hp_after: int = 1
+    consume_revive: bool = False
+    reason: str = "dying"
+    skill_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.player_id, str) or not self.player_id:
+            raise ValueError("复活请求的 player_id 不能为空")
+        if (
+            not isinstance(self.hp_after, int)
+            or isinstance(self.hp_after, bool)
+            or self.hp_after < 0
+        ):
+            raise ValueError("复活后的生命值必须是非负整数")
+
+
+@dataclass
+class ReviveEvent:
+    """独立的复活事件；插件可在 ``EventPhase.REVIVE`` 阶段修改它。
+
+    ``hp_after`` 与 ``revive_count_after`` 是核心准备应用的结果，处理器可修改；
+    设置 ``cancelled = True`` 可取消这次复活。``ctx.revive_event`` 指向当前事件。
+    """
+
+    player_id: str
+    reason: str
+    skill_id: str | None
+    hp_before: int
+    hp_after: int
+    revive_count_before: int
+    revive_count_after: int
+    cancelled: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -393,9 +518,33 @@ class TurnContext:
     deaths: list[str] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    revive_requests: list[ReviveRequest] = field(default_factory=list)
+    revive_event: ReviveEvent | None = None
+    revives: list[ReviveEvent] = field(default_factory=list)
 
     def log(self, message: str) -> None:
         self.logs.append(f"[回合 {self.turn}] {message}")
+
+    def request_revive(
+        self,
+        player_id: str,
+        *,
+        hp_after: int = 1,
+        consume_revive: bool = False,
+        reason: str = "skill",
+        skill_id: str | None = None,
+    ) -> ReviveRequest:
+        """登记一次复活请求，由引擎在合适的结算阶段统一触发。"""
+
+        request = ReviveRequest(
+            player_id=player_id,
+            hp_after=hp_after,
+            consume_revive=consume_revive,
+            reason=reason,
+            skill_id=skill_id,
+        )
+        self.revive_requests.append(request)
+        return request
 
 
 @dataclass(frozen=True)
@@ -412,3 +561,4 @@ class TurnResult:
     logs: tuple[str, ...]
     winner: str | None = None
     final_segments: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    revives: tuple[ReviveEvent, ...] = ()

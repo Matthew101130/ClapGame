@@ -521,6 +521,13 @@ class WebGameBridge:
         amount = payload.get("amount", 0)
         if not isinstance(amount, int) or isinstance(amount, bool):
             raise ValueError("amount 必须是整数")
+        params = payload.get("params", {})
+        if params is None:
+            params = {}
+        if not isinstance(params, dict) or not all(
+            isinstance(key, str) for key in params
+        ):
+            raise ValueError("params 必须是键为字符串的对象")
         use_self_damage = payload.get("use_self_damage", False)
         if not isinstance(use_self_damage, bool):
             raise ValueError("use_self_damage 必须是布尔值")
@@ -533,7 +540,16 @@ class WebGameBridge:
             if self.round_result is not None and not self.round_result_acknowledged:
                 raise ValueError("请先查看本回合结算结果并点击“继续”")
             if self.player_id not in self.state.get("alive_players", []):
-                raise ValueError("你已经死亡，不能出招")
+                skill = next(
+                    (
+                        item
+                        for item in self.state.get("skills", [])
+                        if item.get("skill_id") == skill_id
+                    ),
+                    None,
+                )
+                if not skill or not skill.get("usable_when_dead"):
+                    raise ValueError("你已经死亡，不能出招")
             if self.action_submitted:
                 raise ValueError("本回合已经提交出招，请等待结算")
             self.error = None
@@ -545,6 +561,7 @@ class WebGameBridge:
             "skill_id": skill_id,
             "targets": list(targets),
             "amount": amount,
+            "params": params,
             "use_self_damage": use_self_damage,
         }
         try:

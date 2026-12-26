@@ -160,7 +160,7 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(start_a["state"]["time_state"], "special")
         self.assertTrue(start_a["state"]["is_special_time_state"])
         self.assertEqual([p["id"] for p in start_a["state"]["players"]], ["A", "B"])
-        self.assertEqual(len(start_a["state"]["skills"]), 10)
+        self.assertEqual(len(start_a["state"]["skills"]), 14)
         self.assertEqual(start_b["state"]["alive_players"], ["A", "B"])
 
         # 随后进入第 1 回合（首个可出招回合）。
@@ -226,6 +226,33 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn2_start_a["state"]["turn"], 1)
         self.assertEqual(turn2_start_b["state"]["turn"], 1)
         self.assertEqual(server.phase, server.PHASE_PLAYING)
+
+    async def test_action_params_and_single_kill_segment_are_handled(self):
+        server = await self._start_server(max_players=2, starting_knives=1)
+        clients = await self._connect_and_ready_all(server, 2)
+        client_a = clients[0][0]
+        client_b = clients[1][0]
+        server.flow.game.players["A"].add_resource("fish", 1)
+
+        await client_a.send(
+            {
+                "type": "action",
+                "skill_id": "杀",
+                "targets": ["B"],
+                "amount": 1,
+                "params": {"fish": 1},
+            }
+        )
+        accepted = await client_a.recv_until(
+            lambda m: m.get("type") == "action_accepted"
+        )
+        self.assertEqual(accepted["action"]["params"], {"fish": 1})
+
+        await client_b.send({"type": "action", "skill_id": "买刀"})
+        result = await client_a.recv_until(lambda m: m.get("type") == "turn_result")
+        # 刀 1 + 鱼 1 合并为 1 段 2 点，而不是两段各 1 点。
+        self.assertEqual(result["result"]["final_segments"]["B"], [2])
+        self.assertEqual(result["result"]["hp_loss"]["B"], 1)
 
     async def test_plugins_are_decided_by_server_and_sent_to_clients(self):
         server = await self._start_server(max_players=2, plugins=["example"])
@@ -478,7 +505,8 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("在线对战", page)
         self.assertIn("使用自伤", page)
         # 新增界面元素：生命值面板、可展开资源板块、总结果页与继续按钮、死亡提示。
-        for text in ("你的生命", "所有玩家生命值", "点击展开全部资源", "result-screen", "继续", "你已死亡"):
+        for text in ("你的生命", "所有玩家生命值", "点击展开全部资源", "result-screen", "继续", "你已死亡",
+                     "player-detail", "player-detail-close", "renderPlayerDetail", "data-player-id"):
             self.assertIn(text, page)
 
         status, defaults = await asyncio.to_thread(http_json, "GET", base_a + "/api/defaults")

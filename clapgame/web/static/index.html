@@ -120,20 +120,48 @@
     return null;
   }
 
-  function defaultDraft() {
-    var skills = state.data.skills;
-    if (!skills.length) { return { skillId: "", targets: [], amount: 0, useSelfDamage: false }; }
-    var first = skills[0];
-    return {
-      skillId: first.skill_id,
-      targets: [],
-      amount: first.cost.amount_resource ? first.cost.amount_minimum : 0,
-      useSelfDamage: false
-    };
+  function resourceLabel(resource) {
+    var names = (state.data && state.data.resource_names) || {};
+    return names[resource] || resource;
+  }
+
+  function visibleParamKeys(skill) {
+    var cost = skill.cost || {};
+    var result = [];
+    Object.keys(cost.param_costs || {}).forEach(function (key) {
+      if (cost.param_costs[key] === cost.amount_resource) { return; }
+      result.push(key);
+    });
+    return result;
+  }
+
+  function playerSkills(player) {
+    var skills = state.data ? state.data.skills : [];
+    if (player.alive) { return skills; }
+    return skills.filter(function (item) { return !!item.usable_when_dead; });
+  }
+
+  function resetDraftForSkill(draft, skill) {
+    draft.skillId = skill ? skill.skill_id : "";
+    draft.targets = [];
+    draft.useSelfDamage = false;
+    draft.amount = skill && skill.cost.amount_resource ? skill.cost.amount_minimum : 0;
+    draft.params = {};
+    if (skill) {
+      visibleParamKeys(skill).forEach(function (key) { draft.params[key] = 0; });
+    }
+  }
+
+  function defaultDraft(player) {
+    var skills = playerSkills(player);
+    if (!skills.length) { return { skillId: "", targets: [], amount: 0, params: {}, useSelfDamage: false }; }
+    var draft = { skillId: "", targets: [], amount: 0, params: {}, useSelfDamage: false };
+    resetDraftForSkill(draft, skills[0]);
+    return draft;
   }
 
   function getDraft(player) {
-    if (!state.drafts[player.id]) { state.drafts[player.id] = defaultDraft(); }
+    if (!state.drafts[player.id]) { state.drafts[player.id] = defaultDraft(player); }
     return state.drafts[player.id];
   }
 
@@ -187,7 +215,8 @@
 
     var meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = "生命 " + player.hp + "/" + player.max_hp;
+    meta.textContent = "生命 " + player.hp + "/" + player.max_hp +
+      " · 复活次数 " + (player.revive_count || 0);
     card.appendChild(meta);
 
     var expanded = !!state.expanded[player.id];
@@ -221,7 +250,7 @@
       card.appendChild(resourceMenu);
     }
 
-    if (!player.alive || state.data.game_over) { return card; }
+    if (state.data.game_over) { return card; }
 
     if (player.pending) {
       var pending = document.createElement("div");
@@ -236,13 +265,24 @@
       return card;
     }
 
+    var availableSkills = playerSkills(player);
+    if (!availableSkills.length) {
+      var deadHint = document.createElement("div");
+      deadHint.className = "hint";
+      deadHint.textContent = "该玩家已死亡，且没有可在死亡时使用的技能。";
+      card.appendChild(deadHint);
+      return card;
+    }
+
     var draft = getDraft(player);
-    var skill = getSkill(draft.skillId) || state.data.skills[0];
-    if (!skill) { return card; }
-    draft.skillId = skill.skill_id;
+    var skill = getSkill(draft.skillId);
+    if (!skill || !availableSkills.some(function (item) { return item.skill_id === draft.skillId; })) {
+      skill = availableSkills[0];
+      resetDraftForSkill(draft, skill);
+    }
 
     var select = document.createElement("select");
-    state.data.skills.forEach(function (item) {
+    availableSkills.forEach(function (item) {
       var option = document.createElement("option");
       option.value = item.skill_id;
       option.textContent = item.name + " (" + item.skill_id + " · " + item.skill_type + ")";
@@ -250,11 +290,8 @@
       select.appendChild(option);
     });
     select.addEventListener("change", function () {
-      draft.skillId = select.value;
-      draft.targets = [];
-      draft.useSelfDamage = false;
-      var next = getSkill(draft.skillId);
-      draft.amount = next && next.cost.amount_resource ? next.cost.amount_minimum : 0;
+      var next = getSkill(select.value);
+      resetDraftForSkill(draft, next);
       render();
     });
     card.appendChild(select);
@@ -345,8 +382,8 @@
     if (skill.cost.amount_resource) {
       var amountLabel = document.createElement("label");
       amountLabel.style.margin = "0";
-      var resourceName = skill.cost.amount_resource === "knives" ? "刀数" : "电数";
-      amountLabel.appendChild(document.createTextNode("消耗" + resourceName + " "));
+      var resourceName = resourceLabel(skill.cost.amount_resource);
+      amountLabel.appendChild(document.createTextNode("数量（" + resourceName + "） "));
       var amountInput = document.createElement("input");
       amountInput.type = "number";
       amountInput.min = String(skill.cost.amount_minimum);
@@ -358,6 +395,24 @@
       card.appendChild(amountLabel);
     }
 
+    visibleParamKeys(skill).forEach(function (key) {
+      if (!draft.params) { draft.params = {}; }
+      if (draft.params[key] == null) { draft.params[key] = 0; }
+      var paramLabel = document.createElement("label");
+      paramLabel.style.margin = "0";
+      var paramResource = skill.cost.param_costs[key];
+      paramLabel.appendChild(document.createTextNode(resourceLabel(paramResource) + "数量 "));
+      var paramInput = document.createElement("input");
+      paramInput.type = "number";
+      paramInput.min = "0";
+      paramInput.value = String(draft.params[key]);
+      paramInput.addEventListener("change", function () {
+        draft.params[key] = parseInt(paramInput.value, 10) || 0;
+      });
+      paramLabel.appendChild(paramInput);
+      card.appendChild(paramLabel);
+    });
+
     var submit = document.createElement("button");
     submit.textContent = "提交出招";
     submit.addEventListener("click", function () { submitAction(player.id); });
@@ -366,11 +421,20 @@
     return card;
   }
 
+  function paramsText(params) {
+    var pieces = [];
+    Object.keys(params || {}).forEach(function (key) {
+      if (params[key]) { pieces.push(resourceLabel(key) + " " + params[key]); }
+    });
+    return pieces.length ? " · " + pieces.join("、") : "";
+  }
+
   function pendingText(action) {
     var text = action.name + " (" + action.skill_id + ")";
     if (action.use_self_damage || action.self_damage) { text += " · 使用自伤"; }
     if (action.targets.length) { text += " → " + action.targets.join(", "); }
-    if (action.amount) { text += " · 消耗 " + action.amount; }
+    if (action.amount) { text += " · 数量 " + action.amount; }
+    text += paramsText(action.params);
     return text;
   }
 
@@ -379,11 +443,18 @@
       var draft = state.drafts[playerId];
       var skill = getSkill(draft.skillId);
       var amount = skill && skill.cost.amount_resource ? draft.amount : 0;
+      var params = {};
+      if (skill) {
+        visibleParamKeys(skill).forEach(function (key) {
+          params[key] = (draft.params && draft.params[key]) || 0;
+        });
+      }
       var data = await api("/api/submit", {
         player_id: playerId,
         skill_id: draft.skillId,
         targets: draft.targets.slice(),
         amount: amount,
+        params: params,
         use_self_damage: !!(skill && skill.skill_type === "伤害" && draft.useSelfDamage)
       });
       delete state.drafts[playerId];

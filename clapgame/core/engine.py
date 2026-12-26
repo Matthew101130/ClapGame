@@ -22,13 +22,17 @@ from .models import (
     RESOURCE_BLACK_HOLE,
     RESOURCE_DISPLAY_NAMES,
     RESOURCE_ELECTRICITY,
+    RESOURCE_FISH,
+    RESOURCE_ICE_FISH,
     RESOURCE_KNIVES,
     RESOURCE_QUASAR,
+    RESOURCE_ROAST_FISH,
     RESOURCE_WORMHOLE,
     SKILL_TYPE_DAMAGE,
     Action,
     Attack,
     PlayerState,
+    ReviveEvent,
     TurnContext,
     TurnResult,
 )
@@ -55,6 +59,12 @@ def _resource_text(resource: str, amount: int) -> str:
         return f"{amount} 个黑洞"
     if resource == RESOURCE_QUASAR:
         return f"{amount} 个类星体"
+    if resource == RESOURCE_FISH:
+        return f"{amount} 条鱼"
+    if resource == RESOURCE_ICE_FISH:
+        return f"{amount} 条冰鱼"
+    if resource == RESOURCE_ROAST_FISH:
+        return f"{amount} 条烤鱼"
     return f"{amount} 个 {resource}"
 
 
@@ -84,6 +94,7 @@ class GameEngine:
         player_id: str,
         max_hp: int = 1,
         resources: Mapping[str, int] | None = None,
+        revive_count: int = 0,
     ) -> PlayerState:
         if player_id in self.players:
             raise DuplicatePlayerError(f"玩家已存在: {player_id}")
@@ -91,6 +102,7 @@ class GameEngine:
             player_id=player_id,
             max_hp=max_hp,
             resources=dict(resources) if resources is not None else None,
+            revive_count=revive_count,
         )
         self.players[player_id] = player
         return player
@@ -228,14 +240,17 @@ class GameEngine:
     ) -> Action:
         self._ensure_player(player_id)
         player = self.players[player_id]
-        if not player.alive:
-            raise PlayerDeadError(f"玩家 {player_id} 已死亡，不能出招")
         if self.game_over:
             if self.winner is not None:
                 raise InvalidActionError(
                     f"游戏已结束：玩家 {self.winner} 获胜，不能继续出招"
                 )
             raise InvalidActionError("游戏已结束，不能继续出招")
+
+        skill = self.registry.resolve(skill_id)
+        metadata = skill.metadata
+        if not player.alive and not metadata.usable_when_dead:
+            raise PlayerDeadError(f"玩家 {player_id} 已死亡，不能出招")
         if player_id in self._pending:
             raise InvalidActionError(
                 f"玩家 {player_id} 本回合已经出招；每人每回合最多使用 1 个技能"
@@ -252,8 +267,6 @@ class GameEngine:
         if not isinstance(use_self_damage, bool):
             raise InvalidActionError("use_self_damage 必须是布尔值")
 
-        skill = self.registry.resolve(skill_id)
-        metadata = skill.metadata
         if use_self_damage and metadata.skill_type != SKILL_TYPE_DAMAGE:
             raise InvalidActionError(
                 f"技能「{metadata.name}」不是“伤害”类技能，不能使用自伤"
@@ -328,7 +341,13 @@ class GameEngine:
         ctx.actions = {
             pid: self._pending[pid]
             for pid in self.players
-            if pid in self._pending and self.players[pid].alive
+            if pid in self._pending
+            and (
+                self.players[pid].alive
+                or self.registry.resolve(
+                    self._pending[pid].skill_id
+                ).metadata.usable_when_dead
+            )
         }
         ctx.log("所有存活玩家已出招，开始同时结算")
         self.events.emit(EventPhase.TARGETS_RESOLVED, ctx)
@@ -362,6 +381,9 @@ class GameEngine:
         self._apply_damage(ctx)
         self.events.emit(EventPhase.DAMAGE_APPLIED, ctx)
 
+        self._queue_dying_revives(ctx)
+        self._resolve_revive_phase(ctx)
+
         self._resolve_deaths(ctx)
         self._resolve_winner(ctx)
         self.events.emit(EventPhase.DEATHS_RESOLVED, ctx)
@@ -379,6 +401,7 @@ class GameEngine:
             logs=tuple(ctx.logs),
             winner=self.winner,
             final_segments=dict(ctx.final_segments),
+            revives=tuple(ctx.revives),
         )
         self._history.append(result)
         self._last_result = result
@@ -497,6 +520,124 @@ class GameEngine:
             f"目标 [{targets}]，段数 {attack.segment_count}，"
             f"各段 {list(attack.segments)}，总攻击值 {attack.attack_value}"
         )
+
+    def _queue_dying_revives(self, ctx: TurnContext) -> None:
+        """生命值降至 0 且拥有复活次数时，登记一次濒死复活。"""
+
+        for pid, player in ctx.players.items():
+            if not player.alive or player.hp > 0 or player.revive_count <= 0:
+                continue
+            if any(
+                request.player_id == pid and request.consume_revive
+                for request in ctx.revive_requests
+            ):
+                continue
+            ctx.request_revive(
+                pid,
+                hp_after=1,
+                consume_revive=True,
+                reason="dying",
+                skill_id=None,
+            )
+
+    def _resolve_revive_phase(self, ctx: TurnContext) -> None:
+        """进入复活阶段：没有复活请求时也触发一次空的 REVIVE 事件。"""
+
+        if not ctx.revive_requests:
+            ctx.revive_event = None
+            self.events.emit(EventPhase.REVIVE, ctx)
+            if not ctx.revive_requests:
+                return
+        self._apply_revive_requests(ctx)
+
+    def _apply_revive_requests(self, ctx: TurnContext) -> None:
+        """依次触发复活事件并应用结果；插件可在 REVIVE 阶段修改事件。"""
+
+        requests = list(ctx.revive_requests)
+        ctx.revive_requests.clear()
+        for request in requests:
+            player = ctx.players.get(request.player_id)
+            if player is None:
+                raise ResolutionError(
+                    f"复活请求指向不存在的玩家: {request.player_id}"
+                )
+            if request.consume_revive:
+                if player.revive_count <= 0:
+                    ctx.log(
+                        f"复活触发：玩家 {request.player_id} 没有可用复活次数，"
+                        "复活未生效"
+                    )
+                    continue
+                count_before = player.revive_count
+                count_after = count_before - 1
+            else:
+                count_before = player.revive_count
+                count_after = count_before
+
+            event = ReviveEvent(
+                player_id=request.player_id,
+                reason=request.reason,
+                skill_id=request.skill_id,
+                hp_before=player.hp,
+                hp_after=request.hp_after,
+                revive_count_before=count_before,
+                revive_count_after=count_after,
+            )
+            ctx.revive_event = event
+            self.events.emit(EventPhase.REVIVE, ctx)
+
+            if event.cancelled:
+                player.revive_count = count_before
+                ctx.log(
+                    f"复活取消：玩家 {request.player_id} 的复活效果被事件处理器取消"
+                )
+                continue
+            if (
+                not isinstance(event.hp_after, int)
+                or isinstance(event.hp_after, bool)
+                or event.hp_after < 0
+            ):
+                raise ResolutionError(
+                    f"玩家 {request.player_id} 的复活后生命值必须是非负整数"
+                )
+            if (
+                not isinstance(event.revive_count_after, int)
+                or isinstance(event.revive_count_after, bool)
+                or event.revive_count_after < 0
+            ):
+                raise ResolutionError(
+                    f"玩家 {request.player_id} 的复活后复活次数必须是非负整数"
+                )
+
+            new_hp = min(player.max_hp, event.hp_after)
+            player.hp = new_hp
+            player.revive_count = event.revive_count_after
+            player.alive = player.hp > 0
+            event.hp_after = new_hp
+            if player.hp <= 0:
+                ctx.log(
+                    f"复活未生效：玩家 {request.player_id} 复活后的生命值仍为 0"
+                )
+                continue
+
+            ctx.revives.append(event)
+            if request.reason == "dying":
+                ctx.log(
+                    f"濒死复活：玩家 {request.player_id} 消耗 1 点复活次数，"
+                    f"生命值回复至 {player.hp}"
+                    f"（剩余复活次数 {player.revive_count}）"
+                )
+            else:
+                source = request.skill_id or request.reason
+                ctx.log(
+                    f"复活：玩家 {request.player_id} 触发复活（来源 {source}），"
+                    f"生命值调整为 {player.hp}，"
+                    f"复活次数 {player.revive_count}"
+                )
+
+        # 处理器在 REVIVE 事件中还可以追加新的复活请求；继续处理它们。
+        if ctx.revive_requests:
+            self._apply_revive_requests(ctx)
 
     def _apply_damage(self, ctx: TurnContext) -> None:
         """每段最终伤害造成 1 点生命值流失，生命值不会降到 0 以下。"""

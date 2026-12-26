@@ -25,7 +25,7 @@ ClapGame/
 │   │   └── engine.py            # GameEngine 回合引擎
 │   ├── skills/
 │   │   ├── __init__.py
-│   │   └── basic.py             # 初始技能：买刀、杀、放电、充电、反转、防御、拜佛、虫洞、黑洞、类星体
+│   │   └── basic.py             # 初始技能：买刀、买鱼、杀、冰冻、烤鱼、吃鱼、放电、充电、反转、防御、拜佛、虫洞、黑洞、类星体
 │   ├── plugins/                 # 只存放插件文件夹；根目录不放 __init__.py 等额外文件
 │   │   └── example/
 │   │       └── __init__.py      # 示例插件（一个插件一个文件夹）
@@ -54,6 +54,7 @@ ClapGame/
     ├── __init__.py
     ├── helpers.py               # 测试辅助与自定义技能
     ├── test_basic_skills.py
+    ├── test_fish_skills.py       # 鱼资源、冰冻/烤鱼/吃鱼、改造后的杀与复活
     ├── test_damage_resolution.py
     ├── test_reversal_defense.py
     ├── test_turns.py
@@ -189,15 +190,30 @@ CostSpec(amount_resource="electricity", amount_minimum=0)
 
 # 固定消耗 1 把刀，同时 amount 再消耗 amount 把刀
 CostSpec(fixed={"knives": 1}, amount_resource="knives", amount_minimum=0)
+
+# 按 Action.params 计费：params 中的 fish / 鱼 / n 都消耗 fish 资源，
+# 同时 amount 仍按 amount_resource 消耗 knives
+CostSpec(
+    amount_resource="knives",
+    amount_minimum=0,
+    param_costs={"knives": "knives", "fish": "fish", "ice_fish": "ice_fish"},
+    param_aliases={"鱼": "fish", "n": "fish", "冰鱼": "ice_fish"},
+)
 ```
+
+`CostSpec.param_costs` 把 `Action.params` 的键映射到资源；`param_aliases` 可以为同一消耗参数声明别名。同一个规范参数与别名同时出现时取值必须一致；未在 `param_costs` / `param_aliases` 中声明的参数不会计费，技能可在其中携带自己的扩展数据。`amount` 与 `params` 指向同一资源时数量相加。初始技能中的示例：
+
+- “冰冻”：`amount_resource="fish"`，`params` 的 `fish` / `鱼` / `n` 也可指定数量，与 `amount` 累加；
+- “烤鱼”：`params={"fish": n, "ice_fish": m}`（也支持 `鱼`、`冰鱼`、`n`、`m` 别名；`n` 还可写在 `amount` 中）；
+- “杀”：`amount` 仍为刀数，`params` 可指定 `knives` / `fish` / `ice_fish` / `roast_fish`（及 `刀`、`鱼`、`冰鱼`、`烤鱼` 等别名）；**无论使用几种资源，对每个目标都只生成 1 段攻击**，该段攻击值为全部资源伤害之和（冰鱼命中具有防御系数的目标时每单位按 3 点计）。
 
 ### 1.3 技能类型与“使用自伤”选项
 
 技能通过 `SkillMetadata.skill_type` 标注类型：
 
-- `SKILL_TYPE_BASIC_RESOURCE`（“购买基础资源”）：初始技能中的“买刀”“充电”；
+- `SKILL_TYPE_BASIC_RESOURCE`（“购买基础资源”）：初始技能中的“买刀”“买鱼”“充电”；
 - `SKILL_TYPE_DAMAGE`（“伤害”）：初始技能中的“杀”“放电”“黑洞”“类星体”；
-- `SKILL_TYPE_OTHER`（“其他”）：其余技能（如“反转”“防御”“拜佛”“虫洞”）。
+- `SKILL_TYPE_OTHER`（“其他”）：其余技能（如“冰冻”“烤鱼”“吃鱼”“反转”“防御”“拜佛”“虫洞”）。
 
 只有 `skill_type=SKILL_TYPE_DAMAGE` 的技能允许在提交时使用 `use_self_damage=True`（关键字别名 `self_damage=True`）。启用后，核心会自动把该技能 `generate_attacks` 返回的每个攻击改为对施术者自己的自伤攻击（`targets=(施术者,)`、`damage_type=DAMAGE_SELF`，`declared_targets` 取原攻击的声明目标或 `action.targets`），段数与各段数值不变。技能本身不需要为自伤写额外分支；消耗、目标校验和 `activate` 的准备效果照常执行，所选目标仅用于反转目标转移判定。
 
@@ -209,6 +225,29 @@ engine.submit("A", "heavy_strike", targets=["B"], use_self_damage=True)
 非“伤害”类技能提交 `use_self_damage=True` 会抛出 `InvalidActionError`。自伤攻击不参与攻击对攻击，也不会被无条件防御移除；当 `declared_targets` 中包含处于反转状态的玩家时，核心会把这份自伤转移给该玩家；否则由施术者自己承受。
 
 核心仍识别技能直接生成的 `Attack.damage_type == DAMAGE_SELF`，以兼容自定义自伤技能；但标准做法是把技能标注为 `SKILL_TYPE_DAMAGE`，由玩家在提交时选择“使用自伤”。示例插件中的“冥想”标注为 `SKILL_TYPE_BASIC_RESOURCE`，“火球”标注为 `SKILL_TYPE_DAMAGE`，因此“火球”同样支持“使用自伤”。
+
+### 1.3.1 死亡时可用技能、复活与复活事件
+
+`SkillMetadata.usable_when_dead`（默认 `False`）允许技能在玩家已死亡时提交；初始技能中只有“吃鱼”（`eat_fish`）启用了该选项。死亡玩家不需要出招，但可以在其他存活玩家全部提交前提交该技能；引擎会在结算时把其出招纳入本轮（`TurnResult.actions` 也包含死亡玩家的“吃鱼”）。死亡玩家提交其他技能仍抛出 `PlayerDeadError`。
+
+复活是核心机制：
+
+- `PlayerState.revive_count` 保存复活次数（初始 0），`PlayerState.flags` 可供技能保存冷却等持久状态；
+- 玩家生命值降至 0 且有复活次数时，核心在伤害扣除后、死亡判定前自动消耗 1 点复活次数并回复 1 点生命值；
+- 技能可以调用 `ctx.request_revive(player_id, hp_after=1, consume_revive=False, reason="skill", skill_id=...)` 登记复活请求；复活请求在 `EventPhase.REVIVE` 阶段统一处理；
+- 每次复活触发 `REVIVE` 事件，当前事件对象为 `ctx.revive_event`（无复活时为 `None`，该阶段每回合仍会触发一次）。处理器可修改 `hp_after`、`revive_count_after` 或设置 `cancelled=True`。
+
+```python
+from clapgame import EventPhase
+
+def on_revive(ctx):
+    event = ctx.revive_event
+    if event is not None:
+        event.hp_after = 2          # 修改复活后的生命值
+        # event.cancelled = True    # 或取消本次复活
+
+engine.on(EventPhase.REVIVE, on_revive)
+```
 
 ### 1.4 事件监听与伤害修改示例
 
@@ -251,6 +290,7 @@ engine.on(EventPhase.DAMAGE_MODIFIED, boost_fireball)
 | `DEFENSE_APPLIED` | 防御已按伤害段依次抵扣，`ctx.final_damage` 与 `ctx.final_segments` 已生成 |
 | `FINAL_DAMAGE` | 最终伤害确认前，可修改 `ctx.final_damage` 与 `ctx.final_segments` |
 | `DAMAGE_APPLIED` | 生命值已按最终伤害段数扣除（每段 -1）；内置监听器在此处理伤害后效果 |
+| `REVIVE` | 复活阶段：伤害扣除之后、死亡判定之前；每次实际复活触发一次（无复活时也触发一次，此时 `ctx.revive_event` 为 `None`） |
 | `DEATHS_RESOLVED` | 死亡标记与死亡列表已生成 |
 | `TURN_END` | 回合结束，结果生成前 |
 
@@ -278,18 +318,19 @@ engine.register_plugin("example")
 
 ### `clapgame/core/models.py`
 
-- `PlayerState`：玩家状态。包含 `player_id`、`max_hp`、`hp`、`resources`（默认含 `knives` 与 `electricity`）、`alive`。提供 `get_resource`、`add_resource`、`spend_resource`、`knives`、`electricity` 等访问方式，以及 `resource_summary(display_names=None)`：返回当前非零资源的中文显示名与数量（数量为 0 的不显示）。
-- 资源常量与中文显示名：`RESOURCE_KNIVES`、`RESOURCE_ELECTRICITY`、`RESOURCE_WORMHOLE`、`RESOURCE_BLACK_HOLE`、`RESOURCE_QUASAR`，以及默认中文映射 `RESOURCE_DISPLAY_NAMES`（刀、电、虫洞、黑洞、类星体）。
-- `Action`：一次出招。字段包括 `player_id`、`skill_id`、`targets`、`amount`、`params`、`use_self_damage`（布尔值，默认 `False`；属性 `self_damage` 为同义读取）。`use_self_damage` 仅对“伤害”类技能有效，为 `True` 时技能以自伤方式结算。`amount` 对“杀”表示消耗刀数，对“防御”表示消耗电数；其他技能可使用 `params` 扩展。
+- `PlayerState`：玩家状态。包含 `player_id`、`max_hp`、`hp`、`resources`（默认含 `knives` 与 `electricity`）、`alive`、`revive_count`（复活次数，默认 0）、`flags`（技能可使用的持久状态字典）。提供 `get_resource`、`add_resource`、`spend_resource`、`knives`、`electricity` 等访问方式，以及 `resource_summary(display_names=None)`：返回当前非零资源的中文显示名与数量（数量为 0 的不显示）。
+- 资源常量与中文显示名：`RESOURCE_KNIVES`、`RESOURCE_ELECTRICITY`、`RESOURCE_FISH`、`RESOURCE_ICE_FISH`、`RESOURCE_ROAST_FISH`、`RESOURCE_WORMHOLE`、`RESOURCE_BLACK_HOLE`、`RESOURCE_QUASAR`，以及默认中文映射 `RESOURCE_DISPLAY_NAMES`（刀、电、鱼、冰鱼、烤鱼、虫洞、黑洞、类星体）。
+- `Action`：一次出招。字段包括 `player_id`、`skill_id`、`targets`、`amount`、`params`、`use_self_damage`（布尔值，默认 `False`；属性 `self_damage` 为同义读取）。`use_self_damage` 仅对“伤害”类技能有效，为 `True` 时技能以自伤方式结算。`amount` 对“杀”表示刀数（鱼/冰鱼/烤鱼数量在 `params` 中指定），对“冰冻”表示鱼数，对“烤鱼”表示鱼数（冰鱼数在 `params` 中），对“防御”表示消耗电数；其他技能可使用 `params` 扩展。
 - `Attack`：技能生成的攻击。字段包括 `source`、`targets`、`segments`（各段攻击值）、`skill_id`、`damage_type`、`declared_targets`。属性 `attack_value`、`segment_count`。
 - `DamagePacket`：经过攻击对攻击后的伤害包。字段包括 `source`、`target`、`segments`、`skill_id`、`damage_type`、`origin`、`reversible`、`declared_targets`。属性 `amount`（段值之和）、`segment_count`。
-- `CostSpec`、`TargetRule`、`SkillMetadata`：技能元数据。`SkillMetadata.skill_type` 标注技能类型：`SKILL_TYPE_BASIC_RESOURCE`（“购买基础资源”）、`SKILL_TYPE_DAMAGE`（“伤害”）、`SKILL_TYPE_OTHER`（“其他”）。未显式标注时，`damage_type` 为 `DAMAGE_NORMAL` 或 `DAMAGE_SELF` 的技能自动归为“伤害”，其余归为“其他”。只有“伤害”类技能可以提交 `use_self_damage=True`。
-- `TurnContext`：一回合的可变结算上下文，包含 `players`、`actions`、`attacks`、`packets`、`reversals`、`defense_pools`、`final_damage`（最终伤害值）、`final_segments`（防御抵扣后每个玩家的剩余伤害段）、`hp_loss`、`deaths`、`logs`、`metadata`。
-- `TurnResult`：不可变的回合结果快照，包含 `turn`、`actions`、`attacks`、`packets`、`final_damage`、`hp_loss`（实际流失的生命值，每段 1 点）、`deaths`、`logs`、`winner`、`final_segments`。
+- `CostSpec`、`TargetRule`、`SkillMetadata`：技能元数据。`CostSpec` 支持 `fixed`、`amount_resource` / `amount_minimum`，以及按 `Action.params` 计费的 `param_costs` / `param_aliases`（`normalize_params` 会把别名归一到规范参数，并对非负整数做校验）。`SkillMetadata.skill_type` 标注技能类型：`SKILL_TYPE_BASIC_RESOURCE`（“购买基础资源”）、`SKILL_TYPE_DAMAGE`（“伤害”）、`SKILL_TYPE_OTHER`（“其他”）；`SkillMetadata.usable_when_dead`（默认 `False`）允许死亡玩家提交该技能（初始技能中只有“吃鱼”启用）。未显式标注时，`damage_type` 为 `DAMAGE_NORMAL` 或 `DAMAGE_SELF` 的技能自动归为“伤害”，其余归为“其他”。只有“伤害”类技能可以提交 `use_self_damage=True`。
+- `ReviveRequest` / `ReviveEvent`：复活请求与复活事件。请求由技能或核心登记（`TurnContext.request_revive`），事件在 `EventPhase.REVIVE` 阶段通过 `ctx.revive_event` 提供给处理器，`cancelled`、`hp_after`、`revive_count_after` 等字段可被插件修改。
+- `TurnContext`：一回合的可变结算上下文，包含 `players`、`actions`、`attacks`、`packets`、`reversals`、`defense_pools`、`final_damage`（最终伤害值）、`final_segments`（防御抵扣后每个玩家的剩余伤害段）、`hp_loss`、`deaths`、`logs`、`metadata`、`revive_requests`、`revive_event`、`revives`；提供 `request_revive(...)` 用于登记复活请求。
+- `TurnResult`：不可变的回合结果快照，包含 `turn`、`actions`、`attacks`、`packets`、`final_damage`、`hp_loss`（实际流失的生命值，每段 1 点）、`deaths`、`logs`、`winner`、`final_segments`、`revives`（已应用的复活事件）。
 
 ### `clapgame/core/events.py`
 
-- `EventPhase`：事件阶段枚举。
+- `EventPhase`：事件阶段枚举。除原有的回合阶段外，新增 `REVIVE`（复活阶段，位于伤害扣除之后、死亡判定之前）。
 - `EventBus`：`on(phase, handler, priority=0)` 注册处理器，`emit(phase, ctx)` 按优先级触发。
 
 ### `clapgame/core/registry.py`
@@ -317,18 +358,20 @@ engine.register_plugin("example")
 
 `GameEngine` 提供：
 
-- 玩家管理：`add_player`、`players`、`alive_players`、`alive_player_ids`、`winner`、`game_over`；
+- 玩家管理：`add_player`（可选 `max_hp`、`resources`、`revive_count`）、`players`、`alive_players`、`alive_player_ids`、`winner`、`game_over`；
 - 资源显示：`resource_names`、`register_resource_name`、`resource_summary(player_id)`、`resource_overview()`；
-- 出招：`submit`、`submit_action`、`cancel_action`、`pending_actions`；`submit` 支持 `use_self_damage=True`（别名 `self_damage=True`）让“伤害”类技能以自伤方式结算；
-- 结算：`resolve_turn`，返回 `TurnResult`；注意引擎初始 `turn == 0` 是特殊时间状态（`is_special_time_state` 为真，不接收出招/结算），出招从第 1 回合开始；首次成功 `submit` 会自动调用 `begin_first_turn()` 进入第 1 回合，也可显式调用。首个 `TurnResult.turn` 为 1；
+- 出招：`submit`、`submit_action`、`cancel_action`、`pending_actions`；`submit` 支持 `use_self_damage=True`（别名 `self_damage=True`）让“伤害”类技能以自伤方式结算；`submit` 还接受 `params`（例如“杀”的鱼/冰鱼/烤鱼数量、“烤鱼”的冰鱼数量）。死亡玩家只能提交 `usable_when_dead` 为真的技能（初始技能中为“吃鱼”）。
+- 结算：`resolve_turn`，返回 `TurnResult`；注意引擎初始 `turn == 0` 是特殊时间状态（`is_special_time_state` 为真，不接收出招/结算），出招从第 1 回合开始；首次成功 `submit` 会自动调用 `begin_first_turn()` 进入第 1 回合，也可显式调用。首个 `TurnResult.turn` 为 1；结算管线新增复活阶段，生命值降至 0 且有复活次数时自动复活；
 - 历史：`history`、`last_result`；
-- 扩展：`register_skill`、`register_plugin`（支持插件文件夹名、文件夹路径或插件对象）、`on`；
+- 扩展：`register_skill`、`register_plugin`（支持插件文件夹名、文件夹路径或插件对象）、`on`（`EventPhase.REVIVE` 可监听复活事件）；
 - 注册表与事件总线：`registry`、`events`。
 
 ### `clapgame/skills/basic.py`
 
-- 内置十个初始技能与事件监听器；完整技能与游戏规则见 [GameRule.md](GameRule.md)。技能类型：买刀、充电为“购买基础资源”；杀、放电、黑洞、类星体为“伤害”；反转、防御、拜佛、虫洞为“其他”。不再提供“自杀”技能。
-- `install_builtin_skills(engine)`：显式把初始技能注册到引擎，并注册 `REVERSAL_APPLIED` / `DAMAGE_APPLIED` 监听器；监听器阶段与优先级见 1.4 节。无条件防御监听器不会移除自伤伤害包。
+- 内置十四个初始技能与事件监听器；完整技能与游戏规则见 [GameRule.md](GameRule.md)。技能类型：买刀、买鱼、充电为“购买基础资源”；杀、放电、黑洞、类星体为“伤害”；冰冻、烤鱼、吃鱼、反转、防御、拜佛、虫洞为“其他”。不再提供“自杀”技能。
+- 新资源：`fish`（鱼）、`ice_fish`（冰鱼）、`roast_fish`（烤鱼）；新增“冰冻”“烤鱼”“吃鱼”，并改造“杀”支持同时使用刀、鱼、冰鱼、烤鱼——无论使用几种资源，对每个目标都只生成 1 段攻击（冰鱼命中具有防御系数的目标时每单位额外 +1 伤害）。
+- “吃鱼”每 3 回合最多发动 1 次，消耗 1 条烤鱼；活着时回复生命/溢出增加复活次数（每名玩家每局最多提供 1 次），死亡时可在游戏尚未结束时复活；它是唯一 `usable_when_dead=True` 的初始技能。
+- `install_builtin_skills(engine)`：显式把初始技能注册到引擎，并注册 `REVERSAL_APPLIED` / `DAMAGE_APPLIED` 监听器；监听器阶段与优先级见 1.4 节。无条件防御监听器不会移除自伤伤害包。冰鱼加成的判定发生在“杀”生成攻击时，读取目标本回合的防御系数。
 
 ### `clapgame/plugins/example/`
 
@@ -361,18 +404,18 @@ python -m clapgame.web --port 8080 --players 4 --knives 2 --electricity 1
 使用流程：
 
 1. 在“新游戏设置”中指定玩家数量（1–20）与所有玩家的初始刀数、初始电数，可选是否启用示例插件（冥想/火球）；点击“开始新游戏”。
-2. 页面会为每个存活玩家显示一张卡片，包含生命值、“查看资源/收起资源”按钮、技能下拉框、目标勾选与数量输入。资源默认收起：点击“查看资源”展开菜单，每行显示一种资源及其数量（资源数为 0 的不显示），再次点击可收起。技能下拉框与卡片会显示技能类型（“购买基础资源”“伤害”“其他”）；选中“伤害”类技能时，卡片会显示“使用自伤”复选框，勾选后该技能以自伤方式结算。
-3. 由一个人依次为每个存活玩家选择技能（“伤害”类技能可选择“使用自伤”）并点击“提交出招”；已提交的出招会显示并可“撤回出招”后重新提交。
-4. 所有存活玩家都提交后，“结算本回合”按钮可用；点击后按核心规则同时结算，页面刷新玩家状态并在“结算记录”中展示每回合的出招、伤害、死亡、胜者与完整日志。游戏结束时，页面顶部显示胜者并禁用后续出招与结算（胜负条件见 [GameRule.md](GameRule.md)）。
+2. 页面会为每个玩家显示一张卡片，包含生命值、复活次数、“查看资源/收起资源”按钮、技能下拉框、目标勾选与数量输入。资源默认收起：点击“查看资源”展开菜单，每行显示一种资源及其数量（资源数为 0 的不显示），再次点击可收起。技能下拉框与卡片会显示技能类型（“购买基础资源”“伤害”“其他”）；选中“伤害”类技能时，卡片会显示“使用自伤”复选框，勾选后该技能以自伤方式结算。带参数型消耗的技能（“杀”的鱼/冰鱼/烤鱼、“烤鱼”的冰鱼）会额外显示数量输入框；已死亡且游戏尚未结束的玩家若可使用“吃鱼”，也会显示该技能表单。
+3. 由一个人依次为每个存活玩家选择技能（“伤害”类技能可选择“使用自伤”）并点击“提交出招”；已提交的出招会显示并可“撤回出招”后重新提交。死亡玩家的“吃鱼”也通过同一出招流程提交，且不影响“所有存活玩家已出招”的判断。
+4. 所有存活玩家都提交后，“结算本回合”按钮可用；点击后按核心规则同时结算，页面刷新玩家状态并在“结算记录”中展示每回合的出招、伤害、复活、死亡、胜者与完整日志。游戏结束时，页面顶部显示胜者并禁用后续出招与结算（胜负条件见 [GameRule.md](GameRule.md)）。
 
 接口（JSON）：
 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 返回前端页面 `index.html` |
-| `GET /api/state` | 返回当前回合、玩家状态（含每名玩家的 `resource_items`）、可用技能（含 `skill_type` 与 `supports_self_damage`）、是否可结算、`winner`、`game_over` 与历史记录 |
+| `GET /api/state` | 返回当前回合、玩家状态（含每名玩家的 `resource_items`、`revive_count`）、可用技能（含 `skill_type`、`supports_self_damage`、`usable_when_dead` 与 `cost.param_costs`）、资源中文名 `resource_names`、是否可结算、`winner`、`game_over` 与历史记录 |
 | `POST /api/new` | 新建游戏，参数 `player_count`、`starting_knives`、`starting_electricity`、`use_example_plugin` |
-| `POST /api/submit` | 提交出招，参数 `player_id`、`skill_id`、`targets`、`amount`、`use_self_damage`（布尔值，默认 `false`；兼容 `self_damage`） |
+| `POST /api/submit` | 提交出招，参数 `player_id`、`skill_id`、`targets`、`amount`、`params`（JSON 对象，默认 `{}`）、`use_self_damage`（布尔值，默认 `false`；兼容 `self_damage`） |
 | `POST /api/cancel` | 撤回某玩家本回合待结算的出招，参数 `player_id` |
 | `POST /api/resolve` | 结算当前回合 |
 
@@ -381,9 +424,10 @@ python -m clapgame.web --port 8080 --players 4 --knives 2 --electricity 1
 - 前端一次只维护一局游戏，适合本地单人操作所有玩家；请求校验失败返回 HTTP 400 与 `{"error": "..."}`。
 - 玩家 ID 依次为 `A`、`B`、`C`……（超过 26 个后为 `P27` 等）。
 - 前端通过 `GameEngine` 的 `submit`、`cancel_action`、`resolve_turn` 驱动核心，不复制任何结算逻辑。
-- `resource_items` 由核心 `GameEngine.resource_summary` 生成，只包含非零资源并使用中文显示名（如“刀”“电”“虫洞”“黑洞”“类星体”）；前端据此渲染展开后的资源菜单。
-- 游戏结束后 `game_over` 为 `true`、`can_resolve` 为 `false`，页面显示胜者（`winner`，无存活玩家时为 `null`）并停止出招；每条历史记录也包含该回合的 `winner`、`final_segments`、`hp_loss`，以及出招中的 `use_self_damage`。
+- `resource_items` 由核心 `GameEngine.resource_summary` 生成，只包含非零资源并使用中文显示名（如“刀”“电”“鱼”“冰鱼”“烤鱼”“虫洞”“黑洞”“类星体”）；前端据此渲染展开后的资源菜单。
+- 游戏结束后 `game_over` 为 `true`、`can_resolve` 为 `false`，页面显示胜者（`winner`，无存活玩家时为 `null`）并停止出招；每条历史记录也包含该回合的 `winner`、`final_segments`、`hp_loss`、`revives`，以及出招中的 `amount`、`params`、`use_self_damage`。
 - 对非“伤害”类技能提交 `use_self_damage: true` 会返回 HTTP 400 与 `{"error": "..."}`；前端只对“伤害”类技能显示“使用自伤”复选框。
+- 对已死亡玩家，只有 `usable_when_dead` 为真的技能（“吃鱼”）可以提交；其他技能返回 HTTP 400（`PlayerDeadError`）。
 
 ---
 
@@ -408,10 +452,11 @@ python -m unittest discover -v
 - 核心回合流程、同时结算、每段伤害造成一次生命值流失、死亡与胜利判定；
 - 攻击对攻击、反转、防御、放电、无条件防御等规则；
 - 初始技能、技能类型标注（购买基础资源/伤害/其他）、资源链与资源中文摘要；
+- 鱼资源（买鱼、冰冻、烤鱼）、改造后的“杀”（多资源合并为 1 段、冰鱼防御系数加成）、吃鱼冷却/回血/复活次数上限、死亡玩家使用“吃鱼”、濒死复活与 `REVIVE` 事件插件修改；
 - “使用自伤”选项（所有伤害类技能、非伤害类技能拒绝、反转转移、web 提交）；
 - 插件文件夹加载、技能注册、事件监听与伤害修改；
-- 游戏会话、HTTP 接口与前端页面（含资源查看/收起、技能类型、“使用自伤”）；
-- 多人在线服务端/客户端：人数满员与多余连接拒绝、重复名字、准备与开局、出招广播结算、非法消息/超时/断线/服务端关闭、服务端插件下发。
+- 游戏会话、HTTP 接口与前端页面（含资源查看/收起、技能类型、“使用自伤”、参数输入、死亡玩家的“吃鱼”出招）；
+- 多人在线服务端/客户端：人数满员与多余连接拒绝、重复名字、准备与开局、出招广播结算、非法消息/超时/断线/服务端关闭、服务端插件下发（依赖“吃鱼”的死亡使用与参数型消耗由核心/前端共享实现）。
 
 ---
 
@@ -482,11 +527,11 @@ WebView 启动策略：优先使用已安装的 `pywebview`（可执行 `pip ins
 1. 客户端连接服务端并发送 `hello`；服务端返回 `welcome`，显示玩家 ID 与当前人数（如 `1/2`）。重名玩家会收到 `DUPLICATE_PLAYER` 错误并被拒绝。
 2. 连接人数达到 N 后服务端进入准备阶段：向所有客户端下发 `plugins` 插件信息（插件名、描述、新增技能列表）与 `lobby_full`；此后到达的多余连接会立即收到 `ROOM_FULL` 错误并被拒绝，服务端日志记录“拒绝多余连接”。
 3. 每个客户端发送 `ready`（命令行输入 `准备` 或 `ready`，Web 界面点击“准备”）；服务端广播 `player_ready`（已准备/未准备名单）。未全员准备时保持等待；全部 N 人准备后广播 `game_start`（第 0 回合特殊时间状态，`state.turn=0`、`time_state="special"`，此时不出招），随后立即广播 `turn_start`（第 1 回合开始，`state.turn=1`、`time_state="action"`，客户端从此时起提示出招）。
-4. 游戏开始后，存活玩家选择技能、目标、数量（按数量消耗资源的技能）以及是否“使用自伤”（仅“伤害”类技能）；命令行按提示输入，Web 界面使用表单。服务端校验非法出招并返回 `error` 允许重新输入。
+4. 游戏开始后，存活玩家选择技能、目标、数量（按数量消耗资源的技能）、参数（如“杀”的鱼/冰鱼/烤鱼数量、“烤鱼”的冰鱼数量）以及是否“使用自伤”（仅“伤害”类技能）；命令行按提示输入，Web 界面使用表单。已死亡且游戏尚未结束的玩家仍可提交“吃鱼”尝试复活。服务端校验非法出招并返回 `error` 允许重新输入。
 5. 服务端收齐所有存活玩家的出招后**立即统一结算**，向所有客户端广播 `turn_result`：包含出招、伤害包、最终伤害段、最终伤害值、生命流失、死亡、胜者、完整日志以及下一回合 `state`。**为保持同时出招的隐蔽性，服务端只向提交者确认自己的出招（`action_accepted`），不广播任何玩家的提交状态或进度；客户端无法看到别人是否已提交技能。**
 6. 每回合结算后，Web/WebView 客户端先切换到“第 N 回合结算结果”新界面：展示本回合出招、最终伤害段、生命流失、死亡与日志，下方有“继续”按钮；若不点击，**60 秒后自动继续**（倒计时显示在界面上）。点击“继续”或倒计时结束（`POST /api/round_continue`）后才进入下一界面：普通情况回到下一回合出招界面；若你在本回合死亡则显示“你已死亡”提示；若本局结束则显示胜利/失败总结果页面。未确认本回合结算结果前，后端会拒绝新的出招或准备请求。
 7. 若 `turn_result` 的 `game_over` 为真，服务端立即发出 `rematch`：本局结束，保留所有连接，创建新一局并回到准备阶段（`phase=ready`、`state` 为全新第 0 回合状态、`waiting_players` 为全部玩家）。客户端不退出，命令行重新提示输入准备；Web 客户端先展示本回合结算结果，再展示“总结果”页面（显著显示胜利/失败，以及最终状态与各回合摘要），点击下方“继续”后进入下一局准备界面（`POST /api/continue`）。所有人再次准备后开启下一局（第 2 局、第 3 局……）。只有服务端被显式关闭时客户端才退出。
-8. Web 客户端界面：玩家列表右侧、出招板块上方有生命值面板（突出显示“你的生命”并以分格方式展示所有玩家生命值）；出招板块下方有“我的资源”独立板块，点击展开后以每行四个展示全部资源；战斗中自己死亡会出现“你已死亡”显著提示弹层，可继续观战。
+8. Web 客户端界面：玩家列表右侧、出招板块上方有生命值面板（突出显示“你的生命”并以分格方式展示所有玩家生命值）；出招板块下方有“我的资源”独立板块，点击展开后以每行四个展示全部资源；左侧“玩家席位”栏只显示玩家标识、准备/存活状态、生命与复活次数，不再直接列出资源数量，点击任一玩家席位后会在右侧浮出一个详情控件（浮于原界面之上），显示该玩家的完整信息与全部非零资源（数量为 0 的资源不显示），可点击右上角“×”、点击浮层外部或按 `Esc` 关闭，点击其他玩家席位可直接切换查看；战斗中自己死亡会出现“你已死亡”显著提示弹层，可继续观战；若仍持有烤鱼且游戏尚未结束，关闭弹层后仍可在出招区使用“吃鱼”复活。
 
 ### 5.3 消息协议（JSON Lines）
 
@@ -496,7 +541,7 @@ WebView 启动策略：优先使用已安装的 `pywebview`（可执行 `pip ins
 |---|---|---|
 | `hello` | `name`（可选，空则自动分配） | 连接后的第一条消息；超时或非法会被拒绝/提示 |
 | `ready` | 无 | 发送准备（每局开始前都需要重新发送） |
-| `action` | `skill_id`、`targets`（列表）、`amount`（整数）、`use_self_damage`（可选布尔，兼容 `self_damage`） | 提交本回合出招 |
+| `action` | `skill_id`、`targets`（列表）、`amount`（整数）、`params`（可选对象，如 `{"fish": 1, "ice_fish": 1}`）、`use_self_damage`（可选布尔，兼容 `self_damage`） | 提交本回合出招；死亡玩家仅可提交 `usable_when_dead` 为真的技能 |
 | `ping` | 无 | 心跳，服务端回复 `pong` |
 
 服务端 → 客户端：
@@ -516,6 +561,8 @@ WebView 启动策略：优先使用已安装的 `pywebview`（可执行 `pip ins
 | `game_aborted` | 对局中止（如玩家断线），服务端自动重置回大厅 |
 | `error` | `code`、`message`、`fatal`（`fatal=true` 后连接会关闭） |
 | `pong` / `server_shutdown` | 心跳回复 / 服务端关闭通知 |
+
+在线状态与结果中的扩展字段：`state.players[]` 含 `revive_count`、`resource_items`；`state.skills[]` 含 `usable_when_dead`、`cost.param_costs`（技能参数型消耗的资源映射）；`state.resource_names` 为资源中文名映射；`result.actions` 含 `params`；`result.revives` 列出本回合实际生效的复活事件。客户端提交 `action` 时可在 `params` 中传递技能参数，例如“杀”的 `{"fish": 1, "ice_fish": 1}` 或“烤鱼”的 `{"fish": 1, "ice_fish": 1}`。
 
 ### 5.4 异常处理
 
@@ -553,7 +600,7 @@ WebView 启动策略：优先使用已安装的 `pywebview`（可执行 `pip ins
 
 3. （可选）再启动一个客户端（或命令行 `python -m clapgame.online.client`）。预期：立即显示 `ROOM_FULL` 错误；服务端日志记录“拒绝多余连接”。
 
-4. 在两个 Web 客户端分别点击“准备”。预期：只有一个人准备时保持等待；两人都准备后，先显示第 0 回合“特殊时间状态”（不出招），随后进入“游戏进行”的第 1 回合（含 12 个技能）并出现出招表单。
+4. 在两个 Web 客户端分别点击“准备”。预期：只有一个人准备时保持等待；两人都准备后，先显示第 0 回合“特殊时间状态”（不出招），随后进入“游戏进行”的第 1 回合（含 14 个技能）并出现出招表单。
 
 5. 在 Alice 界面选择“杀”，勾选目标 Bob，数量 1，不勾选“使用自伤”，点击“提交出招”；在 Bob 界面选择“充电”并提交。预期：A 提交后自己的界面显示“出招已提交，等待其他玩家”，而 B 的界面**看不到** A 是否已提交；最后一份出招到达后服务端立即结算，两边显示 `turn_result`（`turn=1`，下一回合为第 2 回合）：Bob 受到 1 段 1 点伤害、生命流失 1、死亡、胜者 Alice。
 
@@ -641,5 +688,5 @@ dist\ClapGame\ClapGame.exe client --name Alice --server-port 11451
 - 架构与扩展约定以“一、插件扩展指南与技能注册示例”和“二、核心模块说明”为准：核心不硬编码具体技能；技能、插件、事件阶段、插件文件夹结构、技能扩展点和内置监听器均在相应章节说明。
 - 现有内置监听器（放电吸收、无条件防御）所在事件阶段和优先级以 1.4 节为准；对应规则见 [GameRule.md](GameRule.md)；修改相关逻辑时不要破坏这些约定。
 - 网页端与多人在线服务端只调用核心 API，不复制结算逻辑；页面与接口的资源展示约定见“三、简易前端（单人操控所有玩家）”，在线协议、插件下发与验收步骤见“五、多人在线原型（服务端 + 客户端）”。
-- 每次修改后，运行“四、测试运行方式”列出的完整测试。新增或删除初始技能时，同步更新 `tests/test_web.py` 中 `len(state["skills"])` 断言、GameRule.md 的技能表和 README 的测试覆盖。
+- 每次修改后，运行“四、测试运行方式”列出的完整测试。新增或删除初始技能时，同步更新 `tests/test_web.py`、`tests/test_online.py` 中的初始技能数量断言、GameRule.md 的技能表和 README 的测试覆盖。
 - 游戏规则与基础流程见 [GameRule.md](GameRule.md)；不要在别处重复定义一套机制。

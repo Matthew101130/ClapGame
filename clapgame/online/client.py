@@ -268,10 +268,50 @@ class OnlineGameClient:
     def _is_my_turn(self) -> bool:
         if not self.state or not self.player_id:
             return False
-        return (
-            not self.state.get("game_over")
-            and self.player_id in self.state.get("alive_players", [])
+        if self.state.get("game_over"):
+            return False
+        if self.player_id in self.state.get("alive_players", []):
+            return True
+        # 死亡玩家默认不能出招；但若持有“死亡时可用”技能的固定消耗资源
+        # （如“吃鱼”需要烤鱼），仍可尝试提交该技能以复活。
+        if not self.state.get("turn"):
+            return False
+        player = next(
+            (
+                item
+                for item in self.state.get("players", [])
+                if item.get("id") == self.player_id
+            ),
+            None,
         )
+        return any(
+            self._skill_affordable(skill, player)
+            for skill in self.state.get("skills", [])
+            if skill.get("usable_when_dead")
+        )
+
+    @staticmethod
+    def _skill_affordable(
+        skill: dict[str, Any], player: dict[str, Any] | None
+    ) -> bool:
+        if player is None:
+            return False
+        resources = player.get("resources", {})
+        cost = skill.get("cost", {})
+        for resource, required in (cost.get("fixed") or {}).items():
+            if resources.get(resource, 0) < required:
+                return False
+        amount_resource = cost.get("amount_resource")
+        minimum = int(cost.get("amount_minimum", 0) or 0)
+        if amount_resource and minimum and resources.get(amount_resource, 0) < minimum:
+            return False
+        return True
+
+    def _my_skills(self) -> list[dict[str, Any]]:
+        skills = list((self.state or {}).get("skills", []))
+        if self.state and self.player_id in self.state.get("alive_players", []):
+            return skills
+        return [skill for skill in skills if skill.get("usable_when_dead")]
 
     # ------------------------------------------------------------------
     # 打印辅助
@@ -291,7 +331,8 @@ class OnlineGameClient:
                 for item in player.get("resource_items", [])
             ) or "无资源"
             print(
-                f"  {player['id']}: {status}，生命 {player['hp']}/{player['max_hp']}；{items}"
+                f"  {player['id']}: {status}，生命 {player['hp']}/{player['max_hp']}，"
+                f"复活次数 {player.get('revive_count', 0)}；{items}"
             )
 
     def _print_turn_result(self, message: dict[str, Any]) -> None:
@@ -306,9 +347,16 @@ class OnlineGameClient:
                 else ""
             )
             self_text = "（使用自伤）" if action.get("use_self_damage") else ""
+            params_text = "、".join(
+                f"{key} {value}"
+                for key, value in (action.get("params") or {}).items()
+                if value
+            )
             print(
                 f"  {pid}: {action.get('name')}（{action.get('skill_id')}）"
-                f"{target_text}｜数量 {action.get('amount')}{self_text}"
+                f"{target_text}｜数量 {action.get('amount')}"
+                + (f"｜参数 {params_text}" if params_text else "")
+                + f"{self_text}"
             )
         print("伤害结算：")
         final_damage = result.get("final_damage", {})
@@ -392,7 +440,7 @@ class OnlineGameClient:
         print("\n------------------------------------------")
         print(f"第 {self.state.get('turn')} 回合：轮到你出招（玩家 {self.player_id}）")
         self._print_state(self.state)
-        skills = list(self.state.get("skills", []))
+        skills = self._my_skills()
         by_id = {skill["skill_id"]: skill for skill in skills}
         by_name = {skill["name"]: skill for skill in skills}
 
@@ -405,6 +453,9 @@ class OnlineGameClient:
                 return False
             text = line.strip()
             if not text:
+                if self.player_id not in self.state.get("alive_players", []):
+                    # 死亡玩家的“吃鱼”是可选出招，允许留空跳过。
+                    return True
                 continue
             if text.lower() in ("list", "ls", "技能"):
                 for item in skills:
@@ -450,15 +501,15 @@ class OnlineGameClient:
 
         amount = 0
         cost = skill.get("cost", {})
+        resource_names = self.state.get("resource_names", {})
         if cost.get("amount_resource"):
             minimum = int(cost.get("amount_minimum", 0))
-            resource_name = {
-                "knives": "刀",
-                "electricity": "电",
-            }.get(cost.get("amount_resource"), cost.get("amount_resource"))
+            resource_name = resource_names.get(
+                cost.get("amount_resource"), cost.get("amount_resource")
+            )
             while True:
                 line = self._read_input(
-                    f"输入数量（消耗{resource_name}，至少 {minimum}，默认 {minimum}）> "
+                    f"输入数量（{resource_name}，至少 {minimum}，默认 {minimum}）> "
                 )
                 if line is None:
                     return False
@@ -473,6 +524,32 @@ class OnlineGameClient:
                     continue
                 break
 
+        params: dict[str, int] = {}
+        for key, resource in (cost.get("param_costs") or {}).items():
+            if resource == cost.get("amount_resource"):
+                continue
+            resource_name = resource_names.get(resource, resource)
+            while True:
+                line = self._read_input(
+                    f"输入{resource_name}数量（默认 0）> "
+                )
+                if line is None:
+                    return False
+                text = line.strip()
+                if not text:
+                    params[key] = 0
+                    break
+                try:
+                    value = int(text)
+                except ValueError:
+                    print("数量必须是整数。")
+                    continue
+                if value < 0:
+                    print("数量不能为负数。")
+                    continue
+                params[key] = value
+                break
+
         use_self_damage = False
         if skill.get("supports_self_damage") or skill.get("skill_type") == "伤害":
             line = self._read_input("是否使用自伤？[y/N] > ")
@@ -485,6 +562,7 @@ class OnlineGameClient:
             "skill_id": skill_id,
             "targets": targets,
             "amount": amount,
+            "params": params,
             "use_self_damage": use_self_damage,
         }
         try:

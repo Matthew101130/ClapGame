@@ -1,8 +1,11 @@
-"""初始技能：买刀、杀、放电、充电、反转、防御、拜佛、虫洞、黑洞、类星体。
+"""初始技能。
+
+初始技能：买刀、买鱼、杀、冰冻、烤鱼、吃鱼、放电、充电、反转、防御、
+拜佛、虫洞、黑洞、类星体。
 
 这些技能只通过注册表接入核心，核心模块不硬编码它们的任何规则。
 “伤害”类技能（杀、放电、黑洞、类星体）在提交时可通过“使用自伤”选项
-以自伤方式结算。
+以自伤方式结算；“吃鱼”允许死亡玩家在游戏尚未结束时使用。
 """
 
 from __future__ import annotations
@@ -16,8 +19,11 @@ from ..core.models import (
     DAMAGE_SELF,
     RESOURCE_BLACK_HOLE,
     RESOURCE_ELECTRICITY,
+    RESOURCE_FISH,
+    RESOURCE_ICE_FISH,
     RESOURCE_KNIVES,
     RESOURCE_QUASAR,
+    RESOURCE_ROAST_FISH,
     RESOURCE_WORMHOLE,
     SKILL_TYPE_BASIC_RESOURCE,
     SKILL_TYPE_DAMAGE,
@@ -103,14 +109,80 @@ class BuyKnifeSkill(BaseSkill):
         )
 
 
+class BuyFishSkill(BaseSkill):
+    """买鱼：获得 1 条鱼。"""
+
+    metadata = SkillMetadata(
+        skill_id="buy_fish",
+        name="买鱼",
+        description="获得 1 条鱼。",
+        cost=CostSpec(),
+        target_rule=_NO_TARGET,
+        phase=ResolutionPhase.PREPARE,
+        damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_BASIC_RESOURCE,
+    )
+
+    def validate(self, ctx: TurnContext, action: Action) -> None:
+        _require_zero_amount(action)
+
+    def activate(self, ctx: TurnContext, action: Action) -> None:
+        player = ctx.players[action.player_id]
+        player.add_resource(RESOURCE_FISH, 1)
+        ctx.log(
+            f"技能准备：玩家 {action.player_id} 使用「买鱼」，"
+            f"获得 1 条鱼（当前 {player.get_resource(RESOURCE_FISH)} 条）"
+        )
+
+
 class KillSkill(BaseSkill):
-    """杀：消耗 n 把刀（n >= 1），生成 1 段、攻击值 n 的攻击。"""
+    """杀：使用刀、鱼、冰鱼、烤鱼发动攻击，所有资源合并为 1 段攻击。
+
+    ``Action.amount`` 表示刀数；``Action.params`` 可提供刀、鱼、冰鱼、烤鱼的
+    数量（也支持参数别名，如 ``ice`` / 中文资源名）。无论使用几种资源，
+    对每个目标都只生成 1 段攻击：刀、鱼、烤鱼每单位 1 点伤害；冰鱼每单位
+    2 点伤害，命中本回合拥有防御系数的目标时每单位额外 +1 点伤害。
+    """
+
+    _PARAM_ALIASES = {
+        "刀": "knives",
+        "鱼": "fish",
+        "冰鱼": "ice_fish",
+        "烤鱼": "roast_fish",
+        "ice": "ice_fish",
+        "icefish": "ice_fish",
+        "ice_fish_count": "ice_fish",
+        "fish_count": "fish",
+        "roast": "roast_fish",
+        "roasted": "roast_fish",
+        "roasted_fish": "roast_fish",
+        "roast_fish_count": "roast_fish",
+    }
 
     metadata = SkillMetadata(
         skill_id="kill",
         name="杀",
-        description="消耗 n 把刀（n >= 1），生成 1 段、攻击值 n 的攻击；默认目标为所有其他存活玩家。",
-        cost=CostSpec(amount_resource=RESOURCE_KNIVES, amount_minimum=1),
+        description=(
+            "同时使用刀、鱼、冰鱼、烤鱼发动攻击：amount 为刀数，params 可指定 "
+            "knives/fish/ice_fish/roast_fish 数量。无论使用几种资源，对每个"
+            "目标都只生成 1 段攻击：每把刀、每条鱼、每条烤鱼各 1 点伤害；"
+            "每条冰鱼 2 点伤害，命中本回合拥有防御系数的目标时每条冰鱼"
+            "额外 +1 点伤害。默认目标为所有其他存活玩家。"
+        ),
+        cost=CostSpec(
+            amount_resource=RESOURCE_KNIVES,
+            amount_minimum=0,
+            param_costs={
+                "knives": RESOURCE_KNIVES,
+                "fish": RESOURCE_FISH,
+                "ice_fish": RESOURCE_ICE_FISH,
+                "roast_fish": RESOURCE_ROAST_FISH,
+            },
+            param_aliases={
+                **_PARAM_ALIASES,
+                "knife": "knives",
+            },
+        ),
         target_rule=TargetRule(
             min_targets=1,
             max_targets=None,
@@ -123,17 +195,274 @@ class KillSkill(BaseSkill):
         skill_type=SKILL_TYPE_DAMAGE,
     )
 
-    def generate_attacks(self, ctx: TurnContext, action: Action) -> list[Attack]:
-        return [
-            Attack(
-                source=action.player_id,
-                targets=action.targets,
-                segments=(action.amount,),
-                skill_id=self.metadata.skill_id,
-                damage_type=self.metadata.damage_type,
-                declared_targets=action.targets,
+    def _costs(
+        self, action: Action
+    ) -> tuple[int, int, int, int]:
+        params = self.metadata.cost.normalize_params(action.params)
+        return (
+            action.amount + params.get("knives", 0),
+            params.get("fish", 0),
+            params.get("ice_fish", 0),
+            params.get("roast_fish", 0),
+        )
+
+    def validate(self, ctx: TurnContext, action: Action) -> None:
+        knives, fish, ice_fish, roast_fish = self._costs(action)
+        if knives + fish + ice_fish + roast_fish <= 0:
+            raise InvalidActionError(
+                "「杀」至少需要使用 1 把刀、1 条鱼、1 条冰鱼或 1 条烤鱼"
             )
-        ]
+
+    def generate_attacks(self, ctx: TurnContext, action: Action) -> list[Attack]:
+        knives, fish, ice_fish, roast_fish = self._costs(action)
+
+        def segment_value(has_defense: bool) -> int:
+            value = knives + fish + roast_fish
+            if ice_fish:
+                # 冰鱼每单位 2 点；命中本回合具有防御系数的目标时每单位额外 +1。
+                value += ice_fish * (3 if has_defense else 2)
+            return value
+
+        if action.use_self_damage:
+            # 自伤时核心会把攻击改为对施术者的自伤攻击；只生成一个攻击、
+            # 1 段，避免因声明目标数量而复制自伤伤害。冰鱼加成按实际承受者
+            # （施术者）本回合的防御系数判定。
+            value = segment_value(ctx.defense_pools.get(action.player_id, 0) > 0)
+            if not value:
+                return []
+            return [
+                Attack(
+                    source=action.player_id,
+                    targets=action.targets,
+                    segments=(value,),
+                    skill_id=self.metadata.skill_id,
+                    damage_type=self.metadata.damage_type,
+                    declared_targets=action.targets,
+                )
+            ]
+
+        # 无论使用几种资源，同一次“杀”对每个目标只产生 1 段攻击。
+        # 只有冰鱼加成因目标是否具有防御系数而不同，才按该条件给目标分组；
+        # 每个目标仍然只属于其中一个攻击，因此不会因分组而增加攻击段数。
+        if not ice_fish:
+            return [
+                Attack(
+                    source=action.player_id,
+                    targets=action.targets,
+                    segments=(segment_value(False),),
+                    skill_id=self.metadata.skill_id,
+                    damage_type=self.metadata.damage_type,
+                    declared_targets=action.targets,
+                )
+            ]
+
+        groups: dict[bool, list[str]] = {}
+        order: list[bool] = []
+        for target in action.targets:
+            has_defense = ctx.defense_pools.get(target, 0) > 0
+            if has_defense not in groups:
+                groups[has_defense] = []
+                order.append(has_defense)
+            groups[has_defense].append(target)
+        attacks: list[Attack] = []
+        for has_defense in order:
+            attacks.append(
+                Attack(
+                    source=action.player_id,
+                    targets=tuple(groups[has_defense]),
+                    segments=(segment_value(has_defense),),
+                    skill_id=self.metadata.skill_id,
+                    damage_type=self.metadata.damage_type,
+                    declared_targets=action.targets,
+                )
+            )
+        return attacks
+
+
+class FreezeFishSkill(BaseSkill):
+    """冰冻：将任意条鱼转为等量的冰鱼。"""
+
+    metadata = SkillMetadata(
+        skill_id="freeze",
+        name="冰冻",
+        description=(
+            "将任意条鱼转为等量的冰鱼。数量由 amount 指定（也可用 params 中的 "
+            "fish / 鱼 / n 指定，与 amount 累加）；至少需要 1 条鱼。"
+        ),
+        cost=CostSpec(
+            amount_resource=RESOURCE_FISH,
+            amount_minimum=0,
+            param_costs={"fish": RESOURCE_FISH},
+            param_aliases={"鱼": "fish", "n": "fish", "fish_count": "fish"},
+        ),
+        target_rule=_NO_TARGET,
+        phase=ResolutionPhase.PREPARE,
+        damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
+    )
+
+    def _fish_count(self, action: Action) -> int:
+        params = self.metadata.cost.normalize_params(action.params)
+        return action.amount + params.get("fish", 0)
+
+    def validate(self, ctx: TurnContext, action: Action) -> None:
+        if self._fish_count(action) <= 0:
+            raise InvalidActionError("「冰冻」至少需要 1 条鱼")
+
+    def activate(self, ctx: TurnContext, action: Action) -> None:
+        player = ctx.players[action.player_id]
+        count = self._fish_count(action)
+        player.add_resource(RESOURCE_ICE_FISH, count)
+        ctx.log(
+            f"技能准备：玩家 {action.player_id} 使用「冰冻」，"
+            f"将 {count} 条鱼转为 {count} 条冰鱼"
+            f"（当前冰鱼 {player.get_resource(RESOURCE_ICE_FISH)} 条）"
+        )
+
+
+class RoastFishSkill(BaseSkill):
+    """烤鱼：将 n 条鱼转为烤鱼，并将 m 条冰鱼转换为鱼。"""
+
+    metadata = SkillMetadata(
+        skill_id="roast_fish",
+        name="烤鱼",
+        description=(
+            "将 n 条鱼转为 n 条烤鱼，并将 m 条冰鱼转换为 m 条鱼。"
+            "n 由 amount 与 params 中的 fish / 鱼 / n 之和指定，"
+            "m 由 params 中的 ice_fish / 冰鱼 / m 指定；n、m 均为非负整数，"
+            "且合计至少为 1。"
+        ),
+        cost=CostSpec(
+            amount_resource=RESOURCE_FISH,
+            amount_minimum=0,
+            param_costs={
+                "fish": RESOURCE_FISH,
+                "ice_fish": RESOURCE_ICE_FISH,
+            },
+            param_aliases={
+                "鱼": "fish",
+                "冰鱼": "ice_fish",
+                "n": "fish",
+                "m": "ice_fish",
+                "ice": "ice_fish",
+                "icefish": "ice_fish",
+                "fish_count": "fish",
+                "ice_fish_count": "ice_fish",
+            },
+        ),
+        target_rule=_NO_TARGET,
+        phase=ResolutionPhase.PREPARE,
+        damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
+    )
+
+    def _counts(self, action: Action) -> tuple[int, int]:
+        params = self.metadata.cost.normalize_params(action.params)
+        fish_count = action.amount + params.get("fish", 0)
+        ice_count = params.get("ice_fish", 0)
+        return fish_count, ice_count
+
+    def validate(self, ctx: TurnContext, action: Action) -> None:
+        fish_count, ice_count = self._counts(action)
+        if fish_count + ice_count <= 0:
+            raise InvalidActionError(
+                "「烤鱼」至少需要将 1 条鱼烤成烤鱼，或将 1 条冰鱼转换成鱼"
+            )
+
+    def activate(self, ctx: TurnContext, action: Action) -> None:
+        player = ctx.players[action.player_id]
+        fish_count, ice_count = self._counts(action)
+        if fish_count:
+            player.add_resource(RESOURCE_ROAST_FISH, fish_count)
+        if ice_count:
+            player.add_resource(RESOURCE_FISH, ice_count)
+        ctx.log(
+            f"技能准备：玩家 {action.player_id} 使用「烤鱼」，"
+            f"将 {fish_count} 条鱼转为 {fish_count} 条烤鱼，"
+            f"将 {ice_count} 条冰鱼转换为 {ice_count} 条鱼"
+            f"（当前鱼 {player.get_resource(RESOURCE_FISH)} 条，"
+            f"冰鱼 {player.get_resource(RESOURCE_ICE_FISH)} 条，"
+            f"烤鱼 {player.get_resource(RESOURCE_ROAST_FISH)} 条）"
+        )
+
+
+_EAT_FISH_LAST_TURN = "eat_fish_last_turn"
+_EAT_FISH_REVIVE_GRANTED = "eat_fish_revive_granted"
+_EAT_FISH_COOLDOWN_TURNS = 3
+
+
+class EatFishSkill(BaseSkill):
+    """吃鱼：消耗 1 条烤鱼；活着时回复生命，死亡时请求复活。"""
+
+    metadata = SkillMetadata(
+        skill_id="eat_fish",
+        name="吃鱼",
+        description=(
+            "每 3 回合最多发动 1 次。消耗 1 条烤鱼：若你活着，回复 1 点生命值；"
+            "若本次回复的生命值溢出，则改为复活次数 +1（本技能每名玩家最多"
+            "提供 1 次复活）。若你已死亡且游戏尚未结束，可将你复活，生命值"
+            "调整为 1。"
+        ),
+        cost=CostSpec(fixed={RESOURCE_ROAST_FISH: 1}),
+        target_rule=_NO_TARGET,
+        phase=ResolutionPhase.PREPARE,
+        damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
+        usable_when_dead=True,
+    )
+
+    def validate(self, ctx: TurnContext, action: Action) -> None:
+        _require_zero_amount(action)
+        last_turn = ctx.players[action.player_id].flags.get(_EAT_FISH_LAST_TURN)
+        if isinstance(last_turn, int) and ctx.turn - last_turn < _EAT_FISH_COOLDOWN_TURNS:
+            next_turn = last_turn + _EAT_FISH_COOLDOWN_TURNS
+            raise InvalidActionError(
+                f"「吃鱼」每 {_EAT_FISH_COOLDOWN_TURNS} 回合最多发动 1 次，"
+                f"上次发动于第 {last_turn} 回合，最早可在第 {next_turn} 回合再次使用"
+            )
+
+    def activate(self, ctx: TurnContext, action: Action) -> None:
+        player = ctx.players[action.player_id]
+        player.flags[_EAT_FISH_LAST_TURN] = ctx.turn
+        if not player.alive:
+            ctx.log(
+                f"技能准备：玩家 {action.player_id} 使用「吃鱼」，"
+                "请求将自己复活"
+            )
+            ctx.request_revive(
+                action.player_id,
+                hp_after=1,
+                consume_revive=False,
+                reason="skill",
+                skill_id=self.metadata.skill_id,
+            )
+            return
+
+        before = player.hp
+        overflow = before >= player.max_hp
+        if overflow:
+            ctx.log(
+                f"技能准备：玩家 {action.player_id} 使用「吃鱼」，"
+                f"生命值已满（{before}/{player.max_hp}），本次回复溢出"
+            )
+            if player.flags.get(_EAT_FISH_REVIVE_GRANTED, False):
+                ctx.log(
+                    f"吃鱼：玩家 {action.player_id} 的「吃鱼」已提供过 1 次复活，"
+                    "本次不再增加复活次数"
+                )
+            else:
+                player.revive_count += 1
+                player.flags[_EAT_FISH_REVIVE_GRANTED] = True
+                ctx.log(
+                    f"吃鱼：玩家 {action.player_id} 回复的生命值溢出，"
+                    f"改为复活次数 +1（当前复活次数 {player.revive_count}）"
+                )
+        else:
+            player.hp = min(player.max_hp, before + 1)
+            ctx.log(
+                f"技能准备：玩家 {action.player_id} 使用「吃鱼」，"
+                f"回复 1 点生命值（{before} → {player.hp}）"
+            )
 
 
 class DischargeSkill(BaseSkill):
@@ -463,21 +792,26 @@ def _grant_discharge_electricity(ctx: TurnContext) -> None:
 
 
 def install_builtin_skills(engine: GameEngine) -> GameEngine:
-    """把十个初始技能注册到引擎，返回引擎本身便于链式调用。"""
+    """把十四个初始技能注册到引擎，返回引擎本身便于链式调用。"""
 
-    for skill in (
-        BuyKnifeSkill(),
-        KillSkill(),
-        DischargeSkill(),
-        ChargeSkill(),
-        ReverseSkill(),
-        DefendSkill(),
-        WorshipSkill(),
-        WormholeSkill(),
-        BlackHoleSkill(),
-        QuasarSkill(),
-    ):
-        engine.register_skill(skill)
+    plugins = (
+        (BuyKnifeSkill(), ()),
+        (BuyFishSkill(), ()),
+        (KillSkill(), ()),
+        (FreezeFishSkill(), ("freeze_fish", "ice_fish")),
+        (RoastFishSkill(), ("grill_fish", "roast", "grill", "roasted_fish")),
+        (EatFishSkill(), ("eat",)),
+        (DischargeSkill(), ()),
+        (ChargeSkill(), ()),
+        (ReverseSkill(), ()),
+        (DefendSkill(), ()),
+        (WorshipSkill(), ()),
+        (WormholeSkill(), ()),
+        (BlackHoleSkill(), ()),
+        (QuasarSkill(), ()),
+    )
+    for skill, aliases in plugins:
+        engine.register_skill(skill, aliases=aliases)
     engine.on(
         EventPhase.REVERSAL_APPLIED,
         _apply_unconditional_defenses,

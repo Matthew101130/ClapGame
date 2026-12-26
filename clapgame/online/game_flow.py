@@ -144,6 +144,7 @@ class GameFlow:
         amount: int,
         use_self_damage: bool = False,
         self_damage: bool | None = None,
+        params: dict[str, Any] | None = None,
     ) -> Any:
         if self.phase != self.PHASE_PLAYING or self.game is None:
             raise GameFlowError(
@@ -153,7 +154,19 @@ class GameFlow:
         if player is None:
             raise GameFlowError("UNKNOWN_PLAYER", "玩家不在本局游戏中")
         if not player.alive:
-            raise GameFlowError("PLAYER_DEAD", "你已经死亡，本回合不能出招")
+            usable_when_dead = False
+            try:
+                usable_when_dead = self.game.registry.resolve(
+                    skill_id
+                ).metadata.usable_when_dead
+            except Exception:
+                usable_when_dead = False
+            if not usable_when_dead:
+                raise GameFlowError("PLAYER_DEAD", "你已经死亡，本回合不能出招")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise GameFlowError("INVALID_ACTION", "params 必须是对象")
         if player_id in self.game.pending_actions:
             raise GameFlowError(
                 "DUPLICATE_ACTION", "本回合你已经提交过出招，不能重复提交"
@@ -163,6 +176,7 @@ class GameFlow:
             skill_id,
             targets=targets,
             amount=amount,
+            params=params,
             use_self_damage=use_self_damage,
             self_damage=self_damage,
         )

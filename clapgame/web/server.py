@@ -44,10 +44,13 @@ def _skill_to_dict(skill: Skill) -> dict[str, Any]:
         "damage_type": metadata.damage_type,
         "skill_type": metadata.skill_type,
         "supports_self_damage": metadata.skill_type == SKILL_TYPE_DAMAGE,
+        "usable_when_dead": metadata.usable_when_dead,
         "cost": {
             "fixed": dict(cost.fixed),
             "amount_resource": cost.amount_resource,
             "amount_minimum": cost.amount_minimum,
+            "param_costs": dict(cost.param_costs),
+            "param_aliases": dict(cost.param_aliases),
         },
         "target_rule": {
             "min_targets": rule.min_targets,
@@ -69,8 +72,21 @@ def _action_to_dict(engine: GameEngine, action: Action) -> dict[str, Any]:
         "name": name,
         "targets": list(action.targets),
         "amount": action.amount,
+        "params": dict(action.params),
         "use_self_damage": action.use_self_damage,
         "self_damage": action.use_self_damage,
+    }
+
+
+def _revive_to_dict(revive: Any) -> dict[str, Any]:
+    return {
+        "player_id": revive.player_id,
+        "reason": revive.reason,
+        "skill_id": revive.skill_id,
+        "hp_before": revive.hp_before,
+        "hp_after": revive.hp_after,
+        "revive_count_before": revive.revive_count_before,
+        "revive_count_after": revive.revive_count_after,
     }
 
 
@@ -103,6 +119,10 @@ def _result_to_dict(engine: GameEngine, result: Any) -> dict[str, Any]:
         "deaths": list(result.deaths),
         "winner": result.winner,
         "logs": list(result.logs),
+        "revives": [
+            _revive_to_dict(revive)
+            for revive in getattr(result, "revives", ())
+        ],
     }
 
 
@@ -162,6 +182,7 @@ class GameSession:
                     "alive": player.alive,
                     "hp": player.hp,
                     "max_hp": player.max_hp,
+                    "revive_count": player.revive_count,
                     "resources": dict(player.resources),
                     "resource_items": [
                         {"name": name, "amount": amount}
@@ -178,6 +199,7 @@ class GameSession:
             "skills": [
                 _skill_to_dict(skill) for skill in engine.registry.skills.values()
             ],
+            "resource_names": dict(engine.resource_names),
             "can_resolve": not engine.game_over
             and bool(alive_ids)
             and all(pid in pending for pid in alive_ids),
@@ -196,6 +218,7 @@ class GameSession:
         amount: Any = 0,
         use_self_damage: Any = False,
         self_damage: Any = None,
+        params: Any = None,
     ) -> dict[str, Any]:
         if not isinstance(player_id, str):
             raise ValueError("player_id 必须是字符串")
@@ -210,6 +233,12 @@ class GameSession:
                 raise ValueError("目标 ID 必须是字符串")
         if not isinstance(amount, int) or isinstance(amount, bool):
             raise ValueError("amount 必须是整数")
+        if params is None:
+            params = {}
+        if not isinstance(params, Mapping):
+            raise ValueError("params 必须是 JSON 对象")
+        if not all(isinstance(key, str) for key in params):
+            raise ValueError("params 的键必须是字符串")
         if self_damage is not None:
             if not isinstance(self_damage, bool):
                 raise ValueError("self_damage 必须是布尔值")
@@ -223,6 +252,7 @@ class GameSession:
             skill_id,
             targets=list(targets),
             amount=amount,
+            params=params,
             use_self_damage=use_self_damage,
         )
         return self.state()
@@ -276,6 +306,7 @@ class ClapGameRequestHandler(BaseHTTPRequestHandler):
                         payload.get("skill_id"),
                         targets=payload.get("targets"),
                         amount=payload.get("amount", 0),
+                        params=payload.get("params"),
                         use_self_damage=payload.get("use_self_damage", False),
                         self_damage=payload.get("self_damage"),
                     )

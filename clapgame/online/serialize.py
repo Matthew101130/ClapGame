@@ -23,10 +23,13 @@ def serialize_skill(skill: Skill) -> dict[str, Any]:
         "damage_type": metadata.damage_type,
         "skill_type": metadata.skill_type or SKILL_TYPE_OTHER,
         "supports_self_damage": metadata.skill_type == SKILL_TYPE_DAMAGE,
+        "usable_when_dead": metadata.usable_when_dead,
         "cost": {
             "fixed": dict(cost.fixed),
             "amount_resource": cost.amount_resource,
             "amount_minimum": cost.amount_minimum,
+            "param_costs": dict(cost.param_costs),
+            "param_aliases": dict(cost.param_aliases),
         },
         "target_rule": {
             "min_targets": rule.min_targets,
@@ -50,8 +53,23 @@ def serialize_action(engine: GameEngine, action: Action) -> dict[str, Any]:
         "name": name,
         "targets": list(action.targets),
         "amount": action.amount,
+        "params": dict(action.params),
         "use_self_damage": action.use_self_damage,
         "self_damage": action.use_self_damage,
+    }
+
+
+def serialize_revive(revive: Any) -> dict[str, Any]:
+    """把一次复活事件序列化为客户端可读的字典。"""
+
+    return {
+        "player_id": revive.player_id,
+        "reason": revive.reason,
+        "skill_id": revive.skill_id,
+        "hp_before": revive.hp_before,
+        "hp_after": revive.hp_after,
+        "revive_count_before": revive.revive_count_before,
+        "revive_count_after": revive.revive_count_after,
     }
 
 
@@ -66,6 +84,7 @@ def serialize_state(engine: GameEngine) -> dict[str, Any]:
                 "alive": player.alive,
                 "hp": player.hp,
                 "max_hp": player.max_hp,
+                "revive_count": player.revive_count,
                 "resources": dict(player.resources),
                 "resource_items": [
                     {"name": name, "amount": amount}
@@ -82,6 +101,7 @@ def serialize_state(engine: GameEngine) -> dict[str, Any]:
         "skills": [
             serialize_skill(skill) for skill in engine.registry.skills.values()
         ],
+        "resource_names": dict(engine.resource_names),
         "winner": engine.winner,
         "game_over": engine.game_over,
     }
@@ -118,4 +138,8 @@ def serialize_result(engine: GameEngine, result: Any) -> dict[str, Any]:
         "deaths": list(result.deaths),
         "winner": result.winner,
         "logs": list(result.logs),
+        "revives": [
+            serialize_revive(revive)
+            for revive in getattr(result, "revives", ())
+        ],
     }
