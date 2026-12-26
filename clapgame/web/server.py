@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from ..core.engine import GameEngine
 from ..core.errors import ClapGameError
-from ..core.models import Action
+from ..core.models import SKILL_TYPE_DAMAGE, Action
 from ..core.registry import Skill
 from ..skills.basic import install_builtin_skills
 
@@ -42,6 +42,8 @@ def _skill_to_dict(skill: Skill) -> dict[str, Any]:
         "description": metadata.description,
         "phase": metadata.phase.value,
         "damage_type": metadata.damage_type,
+        "skill_type": metadata.skill_type,
+        "supports_self_damage": metadata.skill_type == SKILL_TYPE_DAMAGE,
         "cost": {
             "fixed": dict(cost.fixed),
             "amount_resource": cost.amount_resource,
@@ -67,6 +69,8 @@ def _action_to_dict(engine: GameEngine, action: Action) -> dict[str, Any]:
         "name": name,
         "targets": list(action.targets),
         "amount": action.amount,
+        "use_self_damage": action.use_self_damage,
+        "self_damage": action.use_self_damage,
     }
 
 
@@ -91,6 +95,10 @@ def _result_to_dict(engine: GameEngine, result: Any) -> dict[str, Any]:
             for packet in result.packets
         ],
         "final_damage": dict(result.final_damage),
+        "final_segments": {
+            pid: list(segments)
+            for pid, segments in getattr(result, "final_segments", {}).items()
+        },
         "hp_loss": dict(result.hp_loss),
         "deaths": list(result.deaths),
         "winner": result.winner,
@@ -186,6 +194,8 @@ class GameSession:
         skill_id: Any,
         targets: Any = None,
         amount: Any = 0,
+        use_self_damage: Any = False,
+        self_damage: Any = None,
     ) -> dict[str, Any]:
         if not isinstance(player_id, str):
             raise ValueError("player_id 必须是字符串")
@@ -200,11 +210,20 @@ class GameSession:
                 raise ValueError("目标 ID 必须是字符串")
         if not isinstance(amount, int) or isinstance(amount, bool):
             raise ValueError("amount 必须是整数")
+        if self_damage is not None:
+            if not isinstance(self_damage, bool):
+                raise ValueError("self_damage 必须是布尔值")
+            if use_self_damage is not False and use_self_damage != self_damage:
+                raise ValueError("use_self_damage 与 self_damage 的取值不一致")
+            use_self_damage = self_damage
+        if not isinstance(use_self_damage, bool):
+            raise ValueError("use_self_damage 必须是布尔值")
         self.engine.submit(
             player_id,
             skill_id,
             targets=list(targets),
             amount=amount,
+            use_self_damage=use_self_damage,
         )
         return self.state()
 
@@ -257,6 +276,8 @@ class ClapGameRequestHandler(BaseHTTPRequestHandler):
                         payload.get("skill_id"),
                         targets=payload.get("targets"),
                         amount=payload.get("amount", 0),
+                        use_self_damage=payload.get("use_self_damage", False),
+                        self_damage=payload.get("self_damage"),
                     )
                 elif path == "/api/cancel":
                     data = self.server.session.cancel(payload.get("player_id"))

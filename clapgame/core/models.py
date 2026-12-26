@@ -29,6 +29,10 @@ DAMAGE_NONE = "none"
 DAMAGE_NORMAL = "normal"
 DAMAGE_SELF = "self"
 
+SKILL_TYPE_BASIC_RESOURCE = "购买基础资源"
+SKILL_TYPE_DAMAGE = "伤害"
+SKILL_TYPE_OTHER = "其他"
+
 ORIGIN_ATTACK = "attack"
 ORIGIN_SELF = "self"
 ORIGIN_REFLECTED = "reflected"
@@ -133,13 +137,18 @@ class PlayerState:
 
 @dataclass(frozen=True)
 class Action:
-    """玩家在一回合中的出招。"""
+    """玩家在一回合中的出招。
+
+    ``use_self_damage`` 仅对“伤害”类技能有效：为 True 时，
+    技能生成的攻击改为以自伤方式对施术者结算。
+    """
 
     player_id: str
     skill_id: str
     targets: tuple[str, ...] = ()
     amount: int = 0
     params: Mapping[str, Any] = field(default_factory=dict)
+    use_self_damage: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.player_id, str) or not self.player_id:
@@ -150,10 +159,18 @@ class Action:
             raise InvalidActionError("amount 必须是整数")
         if self.amount < 0:
             raise InvalidActionError("amount 不能为负数")
+        if not isinstance(self.use_self_damage, bool):
+            raise InvalidActionError("use_self_damage 必须是布尔值")
         object.__setattr__(self, "targets", _normalize_targets(self.targets))
         object.__setattr__(
             self, "params", dict(self.params) if self.params is not None else {}
         )
+
+    @property
+    def self_damage(self) -> bool:
+        """``use_self_damage`` 的别名。"""
+
+        return self.use_self_damage
 
 
 @dataclass(frozen=True)
@@ -321,7 +338,12 @@ class TargetRule:
 
 @dataclass(frozen=True)
 class SkillMetadata:
-    """技能元数据。"""
+    """技能元数据。
+
+    ``skill_type`` 用于技能类型标注：``购买基础资源``、``伤害`` 或 ``其他``。
+    只有类型为 ``伤害`` 的技能可以在提交时选择“使用自伤”。未显式标注时，
+    ``damage_type`` 为普通伤害或自伤的技能自动归为 ``伤害``，其余归为 ``其他``。
+    """
 
     skill_id: str
     name: str
@@ -330,6 +352,7 @@ class SkillMetadata:
     target_rule: TargetRule = field(default_factory=TargetRule)
     phase: ResolutionPhase = ResolutionPhase.PREPARE
     damage_type: str = DAMAGE_NONE
+    skill_type: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.skill_id, str) or not self.skill_id:
@@ -342,6 +365,15 @@ class SkillMetadata:
             raise ValueError("phase 必须是 ResolutionPhase")
         if not isinstance(self.damage_type, str) or not self.damage_type:
             raise ValueError("damage_type 不能为空")
+        skill_type = self.skill_type
+        if skill_type is None:
+            if self.damage_type in (DAMAGE_NORMAL, DAMAGE_SELF):
+                skill_type = SKILL_TYPE_DAMAGE
+            else:
+                skill_type = SKILL_TYPE_OTHER
+        if not isinstance(skill_type, str) or not skill_type:
+            raise ValueError("skill_type 不能为空")
+        object.__setattr__(self, "skill_type", skill_type)
 
 
 @dataclass
@@ -356,6 +388,7 @@ class TurnContext:
     reversals: set[str] = field(default_factory=set)
     defense_pools: dict[str, int] = field(default_factory=dict)
     final_damage: dict[str, int] = field(default_factory=dict)
+    final_segments: dict[str, tuple[int, ...]] = field(default_factory=dict)
     hp_loss: dict[str, int] = field(default_factory=dict)
     deaths: list[str] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)
@@ -378,3 +411,4 @@ class TurnResult:
     deaths: tuple[str, ...]
     logs: tuple[str, ...]
     winner: str | None = None
+    final_segments: Mapping[str, tuple[int, ...]] = field(default_factory=dict)

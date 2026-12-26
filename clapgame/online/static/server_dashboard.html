@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClapGame · 服务端控制台</title>
+<style>
+  :root {
+    --bg: #0c1b1c;
+    --panel: #112829;
+    --panel-2: #173334;
+    --line: #2b4c4b;
+    --ink: #e9f2ea;
+    --muted: #93b3ab;
+    --amber: #f2b84b;
+    --mint: #6fd3b0;
+    --coral: #ff7a66;
+    --blue: #7cc4d6;
+    --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font-family: var(--sans);
+    color: var(--ink);
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(rgba(111, 211, 176, .035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(111, 211, 176, .035) 1px, transparent 1px);
+    background-size: 32px 32px;
+    line-height: 1.55;
+  }
+  button { font: inherit; cursor: pointer; }
+  .shell { max-width: 1240px; margin: 0 auto; padding: 24px 24px 40px; }
+  .topbar {
+    display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+    padding-bottom: 18px; border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: baseline; gap: 14px; margin-right: auto; }
+  .brand h1 {
+    margin: 0; font-family: var(--serif); font-size: 30px; font-weight: 700;
+    letter-spacing: .02em; color: var(--ink);
+  }
+  .brand h1 span { color: var(--amber); }
+  .brand p { margin: 0; color: var(--muted); font-size: 14px; }
+  .addr { font-family: var(--mono); font-size: 13px; color: var(--blue); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px;
+    border: 1px solid var(--line); border-radius: 999px; font-size: 13px;
+    background: rgba(17, 40, 41, .8); color: var(--muted);
+  }
+  .lamp { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.live .lamp { background: var(--mint); box-shadow: 0 0 0 3px rgba(111, 211, 176, .16); }
+  .pill.wait .lamp { background: var(--amber); box-shadow: 0 0 0 3px rgba(242, 184, 75, .16); }
+  .pill.dead .lamp { background: var(--coral); }
+  .danger-btn {
+    padding: 7px 14px; border-radius: 6px; border: 1px solid rgba(255, 122, 102, .55);
+    background: transparent; color: var(--coral); font-size: 13px;
+  }
+  .danger-btn:hover { background: rgba(255, 122, 102, .12); }
+  .danger-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .metrics {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    border: 1px solid var(--line); border-radius: 8px; margin: 22px 0;
+    background: var(--panel); overflow: hidden;
+  }
+  .metric { padding: 14px 18px; border-right: 1px solid var(--line); }
+  .metric:last-child { border-right: 0; }
+  .metric .label { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .metric .value { font-family: var(--serif); font-size: 24px; font-weight: 700; }
+  .metric .value.small { font-size: 18px; }
+  .metric .sub { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+  .grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
+  .panel {
+    border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    overflow: hidden;
+  }
+  .panel + .panel { margin-top: 18px; }
+  .panel-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    padding: 13px 18px 11px; border-bottom: 1px solid var(--line);
+    background: rgba(23, 51, 52, .55);
+  }
+  .panel-head h2 { margin: 0; font-family: var(--serif); font-size: 17px; font-weight: 700; }
+  .panel-head .meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .panel-body { padding: 14px 18px 16px; }
+
+  .seat {
+    display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px;
+    padding: 10px 0; border-bottom: 1px dashed var(--line);
+  }
+  .seat:last-child { border-bottom: 0; padding-bottom: 0; }
+  .seat-id {
+    font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--amber);
+    overflow-wrap: anywhere;
+  }
+  .seat-name { font-size: 14px; color: var(--ink); }
+  .seat-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .tag {
+    display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--line); margin-left: 6px; color: var(--muted);
+  }
+  .tag.ready { color: var(--mint); border-color: rgba(111, 211, 176, .45); }
+  .tag.dead { color: var(--coral); border-color: rgba(255, 122, 102, .45); }
+  .tag.alive { color: var(--mint); border-color: rgba(111, 211, 176, .45); }
+  .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+
+  .plugin { padding: 10px 0; border-bottom: 1px dashed var(--line); }
+  .plugin:last-child { border-bottom: 0; padding-bottom: 0; }
+  .plugin strong { color: var(--amber); font-family: var(--mono); font-size: 13px; }
+  .plugin p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+  .plugin .skills { margin-top: 5px; font-size: 12px; color: var(--blue); }
+
+  .battle-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .battle-table th {
+    text-align: left; font-weight: 400; color: var(--muted); font-size: 12px;
+    padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line);
+  }
+  .battle-table td { padding: 8px 8px 8px 0; border-bottom: 1px dashed var(--line); vertical-align: top; }
+  .battle-table tr:last-child td { border-bottom: 0; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .log-box {
+    height: 300px; overflow: auto; margin: 0; padding: 12px 14px;
+    background: #081314; color: #b7d8cf; font-family: var(--mono);
+    font-size: 12px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
+  }
+  .log-box:empty::before { content: "暂无日志"; color: #4f6c67; }
+  .notice {
+    margin-bottom: 16px; padding: 10px 14px; border-radius: 6px;
+    border: 1px solid rgba(242, 184, 75, .45); background: rgba(242, 184, 75, .08);
+    color: var(--amber); font-size: 13px;
+  }
+  .closed-overlay {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8, 19, 20, .88); z-index: 20; padding: 24px;
+  }
+  .closed-overlay[hidden] { display: none; }
+  .closed-card {
+    max-width: 460px; text-align: center; border: 1px solid var(--line);
+    background: var(--panel); padding: 30px 34px; border-radius: 10px;
+  }
+  .closed-card h2 { margin: 0 0 8px; font-family: var(--serif); font-size: 24px; color: var(--coral); }
+  .closed-card p { margin: 0; color: var(--muted); font-size: 14px; }
+  @media (max-width: 860px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metric:nth-child(2) { border-right: 0; }
+    .metric:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+    .grid { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Clap<span>Game</span></h1>
+      <p>在线服务端控制台</p>
+    </div>
+    <span class="addr" id="addr">127.0.0.1:11451</span>
+    <span class="pill wait" id="status-pill"><span class="lamp"></span><span id="status-text">连接中</span></span>
+    <button class="danger-btn" id="shutdown-btn" type="button">关闭服务端</button>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <section class="metrics">
+    <div class="metric">
+      <div class="label">当前阶段</div>
+      <div class="value" id="m-phase">—</div>
+      <div class="sub" id="m-phase-raw"></div>
+    </div>
+    <div class="metric">
+      <div class="label">玩家席位</div>
+      <div class="value" id="m-players">—</div>
+      <div class="sub" id="m-players-ready"></div>
+    </div>
+    <div class="metric">
+      <div class="label">当前回合</div>
+      <div class="value" id="m-turn">—</div>
+      <div class="sub" id="m-winner"></div>
+    </div>
+    <div class="metric">
+      <div class="label">服务端插件</div>
+      <div class="value small" id="m-plugins">—</div>
+      <div class="sub" id="m-port"></div>
+    </div>
+  </section>
+
+  <main class="grid">
+    <div>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>玩家席位</h2>
+          <span class="meta" id="seat-meta">0 / 0</span>
+        </div>
+        <div class="panel-body" id="players"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>本局插件</h2>
+          <span class="meta">服务端决定</span>
+        </div>
+        <div class="panel-body" id="plugins"></div>
+      </section>
+    </div>
+
+    <div>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>对局状态</h2>
+          <span class="meta" id="state-meta"></span>
+        </div>
+        <div class="panel-body" id="state-body"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>服务端日志</h2>
+          <span class="meta">实时</span>
+        </div>
+        <pre class="log-box" id="logs"></pre>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="closed-overlay" id="closed-overlay" hidden>
+  <div class="closed-card">
+    <h2 id="closed-title">服务端已关闭</h2>
+    <p id="closed-detail">游戏结束或控制台已停止服务，本页面不再更新。</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var PHASE_NAMES = {
+    lobby: "大厅等待",
+    ready: "准备阶段",
+    playing: "游戏进行",
+    finished: "游戏结束",
+    closed: "已关闭"
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var stopped = false;
+  var lastLogCount = -1;
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  async function api(path, options) {
+    var resp = await fetch(path, options || {});
+    var data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) { throw new Error(data.error || ("HTTP " + resp.status)); }
+    return data;
+  }
+
+  function renderStatus(data) {
+    var phase = data.phase || "lobby";
+    $("m-phase").textContent = PHASE_NAMES[phase] || phase;
+    $("m-phase-raw").textContent = "phase: " + phase;
+    $("m-players").textContent = (data.player_count || 0) + " / " + data.max_players;
+    $("m-players-ready").textContent = "已准备 " + (data.ready_players || []).length + " 人";
+    var state = data.state;
+    $("m-turn").textContent = state ? String(state.turn) : "—";
+    $("m-winner").textContent = state && state.winner ? ("胜者 " + state.winner) : "";
+    var plugins = data.plugins || [];
+    $("m-plugins").textContent = plugins.length
+      ? plugins.map(function (p) { return p.name; }).join("、")
+      : (data.plugin_specs && data.plugin_specs.length ? data.plugin_specs.join("、") : "未启用");
+    $("m-port").textContent = (data.host || "") + ":" + data.port;
+    $("addr").textContent = (data.host || "127.0.0.1") + ":" + data.port;
+
+    var pill = $("status-pill");
+    pill.className = "pill " + (phase === "playing" ? "live" : (phase === "closed" ? "dead" : "wait"));
+    $("status-text").textContent = PHASE_NAMES[phase] || phase;
+
+    var players = data.players || [];
+    $("seat-meta").textContent = players.length + " / " + data.max_players;
+    var playersBox = $("players");
+    if (!players.length) {
+      playersBox.innerHTML = '<div class="empty">等待客户端连接……</div>';
+    } else {
+      playersBox.innerHTML = players.map(function (p) {
+        var statePlayer = state && state.players
+          ? state.players.find(function (sp) { return sp.id === p.id; })
+          : null;
+        var tags = "";
+        if (phase === "ready" || phase === "lobby") {
+          tags += p.ready ? '<span class="tag ready">已准备</span>' : '<span class="tag">未准备</span>';
+        }
+        var meta = "连接 " + esc(p.peer || "");
+        if (statePlayer) {
+          tags += statePlayer.alive
+            ? '<span class="tag alive">存活</span>'
+            : '<span class="tag dead">死亡</span>';
+          meta = "生命 " + statePlayer.hp + "/" + statePlayer.max_hp + " · " +
+            ((statePlayer.resource_items || []).map(function (item) {
+              return item.name + " " + item.amount;
+            }).join("、") || "无资源");
+        }
+        return '<div class="seat"><div class="seat-id">' + esc(p.id) + '</div>' +
+          '<div><div class="seat-name">玩家 ' + esc(p.id) + tags + '</div>' +
+          '<div class="seat-meta">' + meta + '</div></div></div>';
+      }).join("");
+    }
+
+    var pluginsBox = $("plugins");
+    if (!plugins.length) {
+      pluginsBox.innerHTML = '<div class="empty">本局未启用插件</div>';
+    } else {
+      pluginsBox.innerHTML = plugins.map(function (p) {
+        var skills = (p.skills || []).map(function (s) {
+          return s.name + "（" + s.skill_id + " · " + s.skill_type + "）";
+        }).join("、");
+        return '<div class="plugin"><strong>' + esc(p.name) + '</strong>' +
+          (p.description ? '<p>' + esc(p.description) + '</p>' : '') +
+          (skills ? '<div class="skills">新增技能：' + esc(skills) + '</div>' : '') +
+          '</div>';
+      }).join("");
+    }
+
+    var stateMeta = $("state-meta");
+    var stateBody = $("state-body");
+    if (!state) {
+      stateMeta.textContent = "";
+      stateBody.innerHTML = '<div class="empty">游戏尚未创建。人数达到 ' +
+        esc(data.max_players) + ' 人后进入准备阶段并显示对局状态。</div>';
+      return;
+    }
+    stateMeta.textContent = "第 " + state.turn + " 回合 · 存活 " +
+      ((state.alive_players || []).join(", ") || "无");
+    var rows = (state.players || []).map(function (p) {
+      var resources = (p.resource_items || []).map(function (item) {
+        return item.name + " " + item.amount;
+      }).join("、") || "无";
+      return "<tr><td><strong>" + esc(p.id) + "</strong></td>" +
+        "<td>" + (p.alive ? '<span class="tag alive">存活</span>' : '<span class="tag dead">死亡</span>') + "</td>" +
+        "<td class=\"mono\">" + p.hp + " / " + p.max_hp + "</td>" +
+        "<td>" + esc(resources) + "</td></tr>";
+    }).join("");
+    stateBody.innerHTML = '<table class="battle-table"><thead><tr>' +
+      '<th>玩家</th><th>状态</th><th>生命</th><th>资源</th></tr></thead><tbody>' +
+      rows + '</tbody></table>';
+  }
+
+  async function pollStatus() {
+    if (stopped) { return; }
+    try {
+      var data = await api("/api/status");
+      renderStatus(data);
+      if (data.phase === "closed" || data.shutting_down) {
+        showClosed("服务端已关闭", "本局已结束，服务端已停止监听。");
+      }
+    } catch (err) {
+      showClosed("服务端已关闭", "无法连接服务端控制台接口：" + err.message);
+    }
+  }
+
+  async function pollLogs() {
+    if (stopped) { return; }
+    try {
+      var data = await api("/api/logs");
+      var logs = data.logs || [];
+      var box = $("logs");
+      var atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+      if (logs.length !== lastLogCount) {
+        lastLogCount = logs.length;
+        box.textContent = logs.join("\n");
+        if (atBottom) { box.scrollTop = box.scrollHeight; }
+      }
+    } catch (err) { /* 页面关闭时忽略 */ }
+  }
+
+  function showClosed(title, detail) {
+    stopped = true;
+    $("closed-title").textContent = title || "服务端已关闭";
+    $("closed-detail").textContent = detail || "";
+    $("closed-overlay").hidden = false;
+    $("status-pill").className = "pill dead";
+    $("status-text").textContent = "已关闭";
+    $("shutdown-btn").disabled = true;
+  }
+
+  $("shutdown-btn").addEventListener("click", async function () {
+    if (!window.confirm("确定要关闭游戏服务端吗？所有客户端连接会被断开。")) { return; }
+    var btn = $("shutdown-btn");
+    btn.disabled = true;
+    try {
+      await api("/api/shutdown", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      $("notice").hidden = false;
+      $("notice").textContent = "已发送关闭指令。";
+    } catch (err) {
+      $("notice").hidden = false;
+      $("notice").textContent = "关闭指令发送失败：" + err.message;
+      btn.disabled = false;
+    }
+  });
+
+  pollStatus();
+  pollLogs();
+  setInterval(pollStatus, 500);
+  setInterval(pollLogs, 800);
+})();
+</script>
+</body>
+</html>

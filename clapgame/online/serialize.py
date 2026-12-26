@@ -1,0 +1,121 @@
+"""在线模式使用的 JSON 序列化辅助：技能、出招、状态与结算结果。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..core.engine import GameEngine
+from ..core.models import SKILL_TYPE_DAMAGE, SKILL_TYPE_OTHER, Action
+from ..core.registry import Skill
+
+
+def serialize_skill(skill: Skill) -> dict[str, Any]:
+    """把技能的元数据序列化为客户端可读的字典。"""
+
+    metadata = skill.metadata
+    cost = metadata.cost
+    rule = metadata.target_rule
+    return {
+        "skill_id": metadata.skill_id,
+        "name": metadata.name,
+        "description": metadata.description,
+        "phase": metadata.phase.value,
+        "damage_type": metadata.damage_type,
+        "skill_type": metadata.skill_type or SKILL_TYPE_OTHER,
+        "supports_self_damage": metadata.skill_type == SKILL_TYPE_DAMAGE,
+        "cost": {
+            "fixed": dict(cost.fixed),
+            "amount_resource": cost.amount_resource,
+            "amount_minimum": cost.amount_minimum,
+        },
+        "target_rule": {
+            "min_targets": rule.min_targets,
+            "max_targets": rule.max_targets,
+            "allow_self": rule.allow_self,
+            "allow_others": rule.allow_others,
+            "default_all_others": rule.default_all_others,
+        },
+    }
+
+
+def serialize_action(engine: GameEngine, action: Action) -> dict[str, Any]:
+    """把一次出招序列化；包含技能中文名与“使用自伤”选项。"""
+
+    try:
+        name = engine.registry.resolve(action.skill_id).metadata.name
+    except Exception:  # pragma: no cover - 防御性兜底
+        name = action.skill_id
+    return {
+        "skill_id": action.skill_id,
+        "name": name,
+        "targets": list(action.targets),
+        "amount": action.amount,
+        "use_self_damage": action.use_self_damage,
+        "self_damage": action.use_self_damage,
+    }
+
+
+def serialize_state(engine: GameEngine) -> dict[str, Any]:
+    """序列化当前游戏状态（供 game_start 与每回合结算广播使用）。"""
+
+    players: list[dict[str, Any]] = []
+    for player in engine.players.values():
+        players.append(
+            {
+                "id": player.player_id,
+                "alive": player.alive,
+                "hp": player.hp,
+                "max_hp": player.max_hp,
+                "resources": dict(player.resources),
+                "resource_items": [
+                    {"name": name, "amount": amount}
+                    for name, amount in engine.resource_summary(player.player_id)
+                ],
+            }
+        )
+    return {
+        "turn": engine.turn,
+        "time_state": "special" if engine.turn == 0 else "action",
+        "is_special_time_state": engine.turn == 0,
+        "players": players,
+        "alive_players": engine.alive_player_ids,
+        "skills": [
+            serialize_skill(skill) for skill in engine.registry.skills.values()
+        ],
+        "winner": engine.winner,
+        "game_over": engine.game_over,
+    }
+
+
+def serialize_result(engine: GameEngine, result: Any) -> dict[str, Any]:
+    """序列化一个回合的结算结果。"""
+
+    return {
+        "turn": result.turn,
+        "actions": {
+            pid: serialize_action(engine, action)
+            for pid, action in result.actions.items()
+        },
+        "packets": [
+            {
+                "source": packet.source,
+                "target": packet.target,
+                "segments": list(packet.segments),
+                "amount": packet.amount,
+                "skill_id": packet.skill_id,
+                "damage_type": packet.damage_type,
+                "origin": packet.origin,
+                "reversible": packet.reversible,
+            }
+            for packet in result.packets
+        ],
+        "final_damage": dict(result.final_damage),
+        "final_segments": {
+            pid: list(segments)
+            for pid, segments in getattr(result, "final_segments", {}).items()
+        },
+        "hp_loss": dict(result.hp_loss),
+        "deaths": list(result.deaths),
+        "winner": result.winner,
+        "logs": list(result.logs),
+    }

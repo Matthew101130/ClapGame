@@ -228,15 +228,21 @@ def apply_reversal(ctx: TurnContext) -> None:
 
 
 def apply_defense(ctx: TurnContext) -> dict[str, int]:
-    """按目标汇总伤害包，再按总和减去防御值，得到最终伤害。"""
+    """按伤害段依次用防御值抵扣，得到最终伤害段与最终伤害值。
 
-    totals: dict[str, int] = {}
+    每段伤害的数值大于 0 时保留为一段；被完全抵扣的段消失，
+    被部分抵扣的段保留剩余数值。生命值按最终伤害段数流失（每段 -1）。
+    """
+
+    segments_by_target: dict[str, list[int]] = {}
     for packet in ctx.packets:
-        totals[packet.target] = totals.get(packet.target, 0) + packet.amount
+        segments_by_target.setdefault(packet.target, []).extend(packet.segments)
 
     final_damage: dict[str, int] = {}
+    final_segments: dict[str, tuple[int, ...]] = {}
     for pid in ctx.players:
-        total = totals.get(pid, 0)
+        incoming = segments_by_target.get(pid, [])
+        total = sum(incoming)
         defense = ctx.defense_pools.get(pid, 0)
         if (
             not isinstance(defense, int)
@@ -244,14 +250,28 @@ def apply_defense(ctx: TurnContext) -> dict[str, int]:
             or defense < 0
         ):
             raise ResolutionError(f"玩家 {pid} 的防御值必须是非负整数")
-        value = max(0, total - defense)
+
+        remaining_defense = defense
+        surviving: list[int] = []
+        for segment in incoming:
+            if remaining_defense >= segment:
+                remaining_defense -= segment
+            elif remaining_defense > 0:
+                surviving.append(segment - remaining_defense)
+                remaining_defense = 0
+            else:
+                surviving.append(segment)
+
+        value = sum(surviving)
+        final_segments[pid] = tuple(surviving)
         final_damage[pid] = value
         if total or defense:
             ctx.log(
-                f"防御结算：玩家 {pid} 攻击总和 {total}，防御 {defense}，"
-                f"最终伤害 {value}"
+                f"防御结算：玩家 {pid} 攻击总和 {total}（伤害段 {incoming}），"
+                f"防御 {defense}，剩余伤害段 {surviving}，最终伤害 {value}"
             )
 
+    ctx.final_segments = final_segments
     ctx.final_damage = final_damage
     return final_damage
 

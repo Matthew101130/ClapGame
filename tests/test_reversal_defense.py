@@ -122,7 +122,7 @@ class ReversalDefenseTests(unittest.TestCase):
     def test_self_harm_is_redirected_to_reverse_target(self):
         engine = make_engine(("A", "B", "C"), {"A": {"knives": 1}})
 
-        engine.submit("A", "自杀", targets=["B"])
+        engine.submit("A", "杀", targets=["B"], amount=1, use_self_damage=True)
         engine.submit("B", "反转")
         engine.submit("C", "充电")
         result = engine.resolve_turn()
@@ -141,7 +141,7 @@ class ReversalDefenseTests(unittest.TestCase):
     def test_self_harm_with_multiple_reverse_targets_only_first(self):
         engine = make_engine(("A", "B", "C"), {"A": {"knives": 1}})
 
-        engine.submit("A", "自杀", targets=["B", "C"])
+        engine.submit("A", "杀", targets=["B", "C"], amount=1, use_self_damage=True)
         engine.submit("B", "反转")
         engine.submit("C", "反转")
         result = engine.resolve_turn()
@@ -157,7 +157,7 @@ class ReversalDefenseTests(unittest.TestCase):
     def test_self_harm_without_reverse_target_stays_on_self(self):
         engine = make_engine(("A", "B", "C"), {"A": {"knives": 1}})
 
-        engine.submit("A", "自杀", targets=["B"])
+        engine.submit("A", "杀", targets=["B"], amount=1, use_self_damage=True)
         engine.submit("B", "充电")
         engine.submit("C", "反转")
         result = engine.resolve_turn()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -24,6 +25,7 @@ from .models import (
     RESOURCE_KNIVES,
     RESOURCE_QUASAR,
     RESOURCE_WORMHOLE,
+    SKILL_TYPE_DAMAGE,
     Action,
     Attack,
     PlayerState,
@@ -117,6 +119,25 @@ class GameEngine:
         return bool(self.players) and len(self.alive_player_ids) <= 1
 
     @property
+    def is_special_time_state(self) -> bool:
+        """游戏开始时的第 0 回合是特殊时间状态：不接收出招、不结算。
+
+        出招从第 1 回合开始；首次出招或调用 ``begin_first_turn`` 后进入第 1 回合。
+        """
+
+        return self.turn == 0
+
+    def begin_first_turn(self) -> None:
+        """结束第 0 回合特殊时间状态，进入第 1 回合（首个可出招回合）。"""
+
+        if self.turn > 0:
+            return
+        self.turn = 1
+        self._pending.clear()
+        self._turn_ctx = None
+        self._ensure_turn_started()
+
+    @property
     def pending_actions(self) -> dict[str, Action]:
         return dict(self._pending)
 
@@ -202,6 +223,8 @@ class GameEngine:
         targets: Iterable[str] | str | None = None,
         amount: int = 0,
         params: Mapping[str, Any] | None = None,
+        use_self_damage: bool = False,
+        self_damage: bool | None = None,
     ) -> Action:
         self._ensure_player(player_id)
         player = self.players[player_id]
@@ -218,8 +241,23 @@ class GameEngine:
                 f"玩家 {player_id} 本回合已经出招；每人每回合最多使用 1 个技能"
             )
 
+        if self_damage is not None:
+            if not isinstance(self_damage, bool):
+                raise InvalidActionError("self_damage 必须是布尔值")
+            if use_self_damage is not False and use_self_damage != self_damage:
+                raise InvalidActionError(
+                    "use_self_damage 与 self_damage 的取值不一致"
+                )
+            use_self_damage = self_damage
+        if not isinstance(use_self_damage, bool):
+            raise InvalidActionError("use_self_damage 必须是布尔值")
+
         skill = self.registry.resolve(skill_id)
         metadata = skill.metadata
+        if use_self_damage and metadata.skill_type != SKILL_TYPE_DAMAGE:
+            raise InvalidActionError(
+                f"技能「{metadata.name}」不是“伤害”类技能，不能使用自伤"
+            )
         resolved_targets = metadata.target_rule.resolve_targets(
             player_id, targets, self.players
         )
@@ -229,9 +267,13 @@ class GameEngine:
             targets=resolved_targets,
             amount=amount,
             params=params or {},
+            use_self_damage=use_self_damage,
         )
         metadata.target_rule.validate(player_id, action.targets, self.players)
 
+        # 第 0 回合是特殊时间状态，不能出招；首次出招自动进入第 1 回合。
+        if self.turn == 0:
+            self.begin_first_turn()
         ctx = self._ensure_turn_started()
         skill.validate(ctx, action)
         cost = metadata.cost.cost_for(action)
@@ -248,6 +290,7 @@ class GameEngine:
             targets=action.targets,
             amount=action.amount,
             params=action.params,
+            use_self_damage=action.use_self_damage,
         )
 
     def cancel_action(self, player_id: str) -> Action:
@@ -263,6 +306,10 @@ class GameEngine:
     # 回合结算
     # ------------------------------------------------------------------
     def resolve_turn(self) -> TurnResult:
+        if self.turn == 0:
+            raise ResolutionError(
+                "第 0 回合是特殊时间状态，不能结算；出招从第 1 回合开始"
+            )
         alive_ids = self.alive_player_ids
         if not alive_ids:
             raise ResolutionError("没有存活玩家，无法结算回合")
@@ -331,6 +378,7 @@ class GameEngine:
             deaths=tuple(ctx.deaths),
             logs=tuple(ctx.logs),
             winner=self.winner,
+            final_segments=dict(ctx.final_segments),
         )
         self._history.append(result)
         self._last_result = result
@@ -406,14 +454,40 @@ class GameEngine:
         for action in ctx.actions.values():
             skill = self.registry.resolve(action.skill_id)
             attacks = skill.generate_attacks(ctx, action) or []
+            if action.use_self_damage:
+                if skill.metadata.skill_type != SKILL_TYPE_DAMAGE:
+                    raise ResolutionError(
+                        f"技能 {skill.metadata.name} 不是“伤害”类技能，"
+                        "不能以自伤方式结算"
+                    )
+                ctx.log(
+                    f"自伤结算：玩家 {action.player_id} 的"
+                    f"「{skill.metadata.name}」以自伤方式结算"
+                )
             for attack in attacks:
                 if not isinstance(attack, Attack):
                     raise ResolutionError(
                         f"技能 {action.skill_id} 返回了非 Attack 对象: "
                         f"{type(attack).__name__}"
                     )
+                if action.use_self_damage:
+                    attack = self._to_self_damage_attack(action, attack)
                 ctx.attacks.append(attack)
                 self._log_attack(ctx, attack)
+
+    @staticmethod
+    def _to_self_damage_attack(action: Action, attack: Attack) -> Attack:
+        """把伤害类技能生成的攻击改为对施术者自己的自伤攻击。"""
+
+        declared_targets = attack.declared_targets or action.targets
+        if attack.damage_type == DAMAGE_SELF:
+            return replace(attack, declared_targets=declared_targets)
+        return replace(
+            attack,
+            targets=(action.player_id,),
+            damage_type=DAMAGE_SELF,
+            declared_targets=declared_targets,
+        )
 
     def _log_attack(self, ctx: TurnContext, attack: Attack) -> None:
         targets = ", ".join(attack.targets) if attack.targets else "(无)"
@@ -425,6 +499,8 @@ class GameEngine:
         )
 
     def _apply_damage(self, ctx: TurnContext) -> None:
+        """每段最终伤害造成 1 点生命值流失，生命值不会降到 0 以下。"""
+
         ctx.hp_loss = {}
         for pid, damage in ctx.final_damage.items():
             if damage <= 0:
@@ -432,12 +508,17 @@ class GameEngine:
             player = ctx.players[pid]
             if not player.alive:
                 continue
+            segments = ctx.final_segments.get(pid, ())
+            segment_count = len(segments)
+            if segment_count == 0:
+                # 兼容插件在 FINAL_DAMAGE 阶段额外增加最终伤害的情况。
+                segment_count = 1
             before = player.hp
-            player.hp = max(0, player.hp - 1)
+            player.hp = max(0, player.hp - segment_count)
             ctx.hp_loss[pid] = before - player.hp
             ctx.log(
-                f"伤害结算：玩家 {pid} 最终伤害 {damage}，"
-                f"生命值 {before} → {player.hp}"
+                f"伤害结算：玩家 {pid} 受到 {segment_count} 段伤害"
+                f"（最终伤害 {damage}），生命值 {before} → {player.hp}"
             )
 
     def _resolve_deaths(self, ctx: TurnContext) -> None:

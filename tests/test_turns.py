@@ -5,20 +5,35 @@ from __future__ import annotations
 import unittest
 
 from clapgame import InvalidActionError, PlayerDeadError, ResolutionError
-from tests.helpers import make_engine
+from tests.helpers import (
+    BloodRiteSkill,
+    MaxHpBoostPlugin,
+    SkillPlugin,
+    ThreeByTwoSkill,
+    TwoByOneSkill,
+    TwoByTwoSkill,
+    make_engine,
+)
 
 
 class TurnTests(unittest.TestCase):
-    def test_turn_starts_at_zero_and_increments(self):
+    def test_turn_zero_special_time_state_and_first_action_turn_is_one(self):
         engine = make_engine(("A", "B"))
 
         self.assertEqual(engine.turn, 0)
+        self.assertTrue(engine.is_special_time_state)
+        # 第 0 回合是特殊时间状态，不能结算。
+        with self.assertRaises(ResolutionError):
+            engine.resolve_turn()
+
         engine.submit("A", "买刀")
+        self.assertEqual(engine.turn, 1)
+        self.assertFalse(engine.is_special_time_state)
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
 
-        self.assertEqual(result.turn, 0)
-        self.assertEqual(engine.turn, 1)
+        self.assertEqual(result.turn, 1)
+        self.assertEqual(engine.turn, 2)
         self.assertEqual(engine.pending_actions, {})
 
     def test_all_alive_players_must_submit(self):
@@ -46,14 +61,14 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(result.deaths, ("B", "C"))
         self.assertTrue(engine.players["A"].alive)
 
-    def test_mutual_suicide_kills_both_simultaneously(self):
+    def test_mutual_self_damage_kills_both_simultaneously(self):
         engine = make_engine(
             ("A", "B"),
             {"A": {"knives": 1}, "B": {"knives": 1}},
         )
 
-        engine.submit("A", "自杀")
-        engine.submit("B", "自杀")
+        engine.submit("A", "杀", targets=["B"], amount=1, use_self_damage=True)
+        engine.submit("B", "杀", targets=["A"], amount=1, use_self_damage=True)
         result = engine.resolve_turn()
 
         self.assertEqual(result.final_damage, {"A": 1, "B": 1})
@@ -87,7 +102,7 @@ class TurnTests(unittest.TestCase):
         engine.submit("C", "充电")
         result = engine.resolve_turn()
 
-        self.assertEqual(result.turn, 1)
+        self.assertEqual(result.turn, 2)
         self.assertEqual(set(result.actions), {"A", "C"})
 
     def test_dead_player_excluded_from_default_targets(self):
@@ -110,7 +125,7 @@ class TurnTests(unittest.TestCase):
         self.assertFalse(engine.players["C"].alive)
         self.assertTrue(engine.players["A"].alive)
 
-    def test_health_loss_is_one_per_damaged_turn(self):
+    def test_each_damage_segment_causes_one_hp_loss(self):
         engine = make_engine(
             ("A", "B", "C"),
             {"B": {"knives": 2}, "C": {"knives": 1}},
@@ -122,10 +137,124 @@ class TurnTests(unittest.TestCase):
         engine.submit("C", "杀", targets=["A"], amount=1)
         result = engine.resolve_turn()
 
+        # B 和 C 的攻击都不是多段攻击，各自算作 1 段，共 2 段。
+        self.assertEqual(result.final_segments["A"], (2, 1))
         self.assertEqual(result.final_damage["A"], 3)
-        self.assertEqual(result.hp_loss, {"A": 1})
-        self.assertEqual(engine.players["A"].hp, 1)
+        self.assertEqual(result.hp_loss, {"A": 2})
+        self.assertEqual(engine.players["A"].hp, 0)
+        self.assertFalse(engine.players["A"].alive)
+
+    def test_plugin_multi_segment_attack_kills_player_with_bonus_max_hp(self):
+        engine = make_engine(("A", "B"), {"B": {"knives": 1}})
+        engine.register_plugin(SkillPlugin(TwoByTwoSkill()))
+        engine.register_plugin(MaxHpBoostPlugin("B", 1))
+
+        self.assertEqual(engine.players["B"].max_hp, 2)
+        self.assertEqual(engine.players["B"].hp, 2)
+
+        engine.submit("A", "two_by_two", targets=["B"])
+        engine.submit("B", "杀", targets=["A"], amount=1)
+        result = engine.resolve_turn()
+
+        # B 的 1 段 1 点攻击分别抵消 A 的两个 2 点来袭段，各溢出 1 点。
+        b_packets = [packet for packet in result.packets if packet.target == "B"]
+        self.assertEqual(len(b_packets), 1)
+        self.assertEqual(b_packets[0].segments, (1, 1))
+        self.assertEqual(result.final_segments["B"], (1, 1))
+        self.assertEqual(result.final_damage["B"], 2)
+        self.assertEqual(result.hp_loss["B"], 2)
+        self.assertEqual(engine.players["B"].hp, 0)
+        self.assertFalse(engine.players["B"].alive)
+        self.assertEqual(result.hp_loss.get("A", 0), 0)
         self.assertTrue(engine.players["A"].alive)
+        self.assertEqual(result.winner, "A")
+
+    def test_single_segment_high_damage_causes_only_one_hp_loss(self):
+        engine = make_engine(
+            ("A", "B"),
+            {"A": {"knives": 3}},
+            max_hp=3,
+        )
+
+        engine.submit("A", "杀", targets=["B"], amount=3)
+        engine.submit("B", "买刀")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.final_segments["B"], (3,))
+        self.assertEqual(result.final_damage["B"], 3)
+        self.assertEqual(result.hp_loss, {"B": 1})
+        self.assertEqual(engine.players["B"].hp, 2)
+        self.assertTrue(engine.players["B"].alive)
+
+    def test_defense_reduces_segments_in_order(self):
+        engine = make_engine(
+            ("A", "B"),
+            {"B": {"electricity": 1}},
+            max_hp=2,
+        )
+        engine.register_skill(TwoByTwoSkill())
+
+        engine.submit("A", "two_by_two", targets=["B"])
+        engine.submit("B", "防御", amount=1)  # 1 + 2 = 3 点防御系数
+        result = engine.resolve_turn()
+
+        # 伤害段 (2, 2)：第一段被完全抵消，第二段剩 1 点，仍算 1 段。
+        self.assertEqual(result.final_segments["B"], (1,))
+        self.assertEqual(result.final_damage["B"], 1)
+        self.assertEqual(result.hp_loss, {"B": 1})
+        self.assertEqual(engine.players["B"].hp, 1)
+        self.assertTrue(engine.players["B"].alive)
+
+    def test_multi_segment_attack_vs_defense_reduces_segments_in_order(self):
+        engine = make_engine(
+            ("A", "B"),
+            {"B": {"electricity": 1}},
+            max_hp=3,
+        )
+        engine.register_skill(ThreeByTwoSkill())
+
+        engine.submit("A", "three_by_two", targets=["B"])
+        engine.submit("B", "防御", amount=1)  # 3 点防御系数
+        result = engine.resolve_turn()
+
+        # 伤害段 (2, 2, 2)：第一段被完全抵消；第二段被抵扣 1 点剩 1；
+        # 第三段没有防御，保留 2。最终伤害段为 (1, 2)。
+        self.assertEqual(result.final_segments["B"], (1, 2))
+        self.assertEqual(result.final_damage["B"], 3)
+        self.assertEqual(result.hp_loss, {"B": 2})
+        self.assertEqual(engine.players["B"].hp, 1)
+        self.assertTrue(engine.players["B"].alive)
+
+    def test_defense_can_fully_cancel_all_segments(self):
+        engine = make_engine(
+            ("A", "B"),
+            {"B": {"electricity": 1}},
+            max_hp=2,
+        )
+        engine.register_skill(TwoByOneSkill())
+
+        engine.submit("A", "two_by_one", targets=["B"])
+        engine.submit("B", "防御", amount=1)  # 3 点防御系数抵消 2 段各 1 点
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.final_segments["B"], ())
+        self.assertEqual(result.final_damage["B"], 0)
+        self.assertEqual(result.hp_loss, {})
+        self.assertEqual(engine.players["B"].hp, 2)
+        self.assertTrue(engine.players["B"].alive)
+
+    def test_multi_segment_self_damage_causes_one_hp_loss_per_segment(self):
+        engine = make_engine(("A", "B"), {"A": {"knives": 1}}, max_hp=2)
+        engine.register_skill(BloodRiteSkill())
+
+        engine.submit("A", "blood_rite")
+        engine.submit("B", "买刀")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.final_segments["A"], (1, 1))
+        self.assertEqual(result.hp_loss, {"A": 2})
+        self.assertEqual(engine.players["A"].hp, 0)
+        self.assertFalse(engine.players["A"].alive)
 
     def test_no_alive_players_cannot_resolve_next_turn(self):
         engine = make_engine(
@@ -133,8 +262,8 @@ class TurnTests(unittest.TestCase):
             {"A": {"knives": 1}, "B": {"knives": 1}},
         )
 
-        engine.submit("A", "自杀")
-        engine.submit("B", "自杀")
+        engine.submit("A", "杀", targets=["B"], amount=1, use_self_damage=True)
+        engine.submit("B", "杀", targets=["A"], amount=1, use_self_damage=True)
         engine.resolve_turn()
 
         self.assertEqual(engine.alive_player_ids, [])
@@ -189,8 +318,8 @@ class TurnTests(unittest.TestCase):
             {"A": {"knives": 1}, "B": {"knives": 1}},
         )
 
-        engine.submit("A", "自杀")
-        engine.submit("B", "自杀")
+        engine.submit("A", "杀", targets=["B"], amount=1, self_damage=True)
+        engine.submit("B", "杀", targets=["A"], amount=1, self_damage=True)
         result = engine.resolve_turn()
 
         self.assertIsNone(result.winner)

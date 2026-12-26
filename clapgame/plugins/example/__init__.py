@@ -14,6 +14,8 @@ from ...core.events import EventPhase
 from ...core.models import (
     DAMAGE_NONE,
     DAMAGE_NORMAL,
+    SKILL_TYPE_BASIC_RESOURCE,
+    SKILL_TYPE_DAMAGE,
     Action,
     Attack,
     CostSpec,
@@ -45,6 +47,7 @@ class MeditateSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_BASIC_RESOURCE,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -78,6 +81,7 @@ class FireballSkill(BaseSkill):
         ),
         phase=ResolutionPhase.ATTACK,
         damage_type=DAMAGE_NORMAL,
+        skill_type=SKILL_TYPE_DAMAGE,
     )
 
     def generate_attacks(self, ctx: TurnContext, action: Action) -> list[Attack]:
@@ -118,6 +122,7 @@ class ExamplePlugin:
     """示例插件：注册冥想/火球技能、新增 mana 资源、监听并修改伤害。"""
 
     name = "example"
+    description = "示例插件：新增魔力资源与“冥想”“火球”技能，火球伤害 +1"
 
     def install(self, engine: GameEngine) -> None:
         engine.register_resource_name(RESOURCE_MANA, "魔力")

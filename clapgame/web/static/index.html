@@ -48,6 +48,7 @@
   .pending { font-size: 13px; background: #ddf4ff; padding: 6px 8px; border-radius: 6px; }
   .targets { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
   .targets label { margin: 0; }
+  .self-damage-option { margin: 0; font-size: 13px; }
   .hint { font-size: 12px; color: #8c959f; }
   .error { background: #ffebe9; color: #cf222e; border: 1px solid #ffcecb; border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; }
   .history-item { border-top: 1px solid #eaeef2; padding: 12px 0; }
@@ -121,12 +122,13 @@
 
   function defaultDraft() {
     var skills = state.data.skills;
-    if (!skills.length) { return { skillId: "", targets: [], amount: 0 }; }
+    if (!skills.length) { return { skillId: "", targets: [], amount: 0, useSelfDamage: false }; }
     var first = skills[0];
     return {
       skillId: first.skill_id,
       targets: [],
-      amount: first.cost.amount_resource ? first.cost.amount_minimum : 0
+      amount: first.cost.amount_resource ? first.cost.amount_minimum : 0,
+      useSelfDamage: false
     };
   }
 
@@ -243,24 +245,52 @@
     state.data.skills.forEach(function (item) {
       var option = document.createElement("option");
       option.value = item.skill_id;
-      option.textContent = item.name + " (" + item.skill_id + ")";
+      option.textContent = item.name + " (" + item.skill_id + " · " + item.skill_type + ")";
       if (item.skill_id === skill.skill_id) { option.selected = true; }
       select.appendChild(option);
     });
     select.addEventListener("change", function () {
       draft.skillId = select.value;
       draft.targets = [];
+      draft.useSelfDamage = false;
       var next = getSkill(draft.skillId);
       draft.amount = next && next.cost.amount_resource ? next.cost.amount_minimum : 0;
       render();
     });
     card.appendChild(select);
 
+    var typeLine = document.createElement("div");
+    typeLine.className = "hint";
+    typeLine.textContent = "技能类型：" + skill.skill_type;
+    card.appendChild(typeLine);
+
     if (skill.description) {
       var desc = document.createElement("div");
       desc.className = "hint";
       desc.textContent = skill.description;
       card.appendChild(desc);
+    }
+
+    var canSelfDamage = skill.skill_type === "伤害";
+    if (!canSelfDamage) { draft.useSelfDamage = false; }
+    if (canSelfDamage) {
+      var selfLabel = document.createElement("label");
+      selfLabel.className = "self-damage-option";
+      var selfCheckbox = document.createElement("input");
+      selfCheckbox.type = "checkbox";
+      selfCheckbox.checked = !!draft.useSelfDamage;
+      selfCheckbox.addEventListener("change", function () {
+        draft.useSelfDamage = selfCheckbox.checked;
+        render();
+      });
+      selfLabel.appendChild(selfCheckbox);
+      selfLabel.appendChild(document.createTextNode("使用自伤"));
+      card.appendChild(selfLabel);
+
+      var selfHint = document.createElement("div");
+      selfHint.className = "hint";
+      selfHint.textContent = "勾选后，本技能改为对施放者自身造成自伤；所选目标仅用于反转转移判定。";
+      card.appendChild(selfHint);
     }
 
     var rule = skill.target_rule;
@@ -298,7 +328,9 @@
 
       var targetHint = document.createElement("div");
       targetHint.className = "hint";
-      if (rule.default_all_others) {
+      if (canSelfDamage && draft.useSelfDamage) {
+        targetHint.textContent = "已勾选“使用自伤”：技能改为对施放者自身结算，所选目标仅用于反转转移判定（目标使用“反转”时由该目标承受）。";
+      } else if (rule.default_all_others) {
         targetHint.textContent = "不勾选时默认选择所有其他存活玩家（至少 " + rule.min_targets + " 个目标）。";
       } else if (rule.max_targets === 1) {
         targetHint.textContent = "请选择 1 个目标。";
@@ -336,6 +368,7 @@
 
   function pendingText(action) {
     var text = action.name + " (" + action.skill_id + ")";
+    if (action.use_self_damage || action.self_damage) { text += " · 使用自伤"; }
     if (action.targets.length) { text += " → " + action.targets.join(", "); }
     if (action.amount) { text += " · 消耗 " + action.amount; }
     return text;
@@ -350,7 +383,8 @@
         player_id: playerId,
         skill_id: draft.skillId,
         targets: draft.targets.slice(),
-        amount: amount
+        amount: amount,
+        use_self_damage: !!(skill && skill.skill_type === "伤害" && draft.useSelfDamage)
       });
       delete state.drafts[playerId];
       state.data = data;
@@ -409,7 +443,11 @@
       pieces.push(pid + "：" + pendingText(result.actions[pid]));
     });
     var damagePieces = Object.keys(result.final_damage).map(function (pid) {
-      return pid + " 最终伤害 " + result.final_damage[pid];
+      var segments = (result.final_segments && result.final_segments[pid]) || [];
+      var hpLost = (result.hp_loss && result.hp_loss[pid]) || 0;
+      return pid + " 最终伤害 " + result.final_damage[pid] +
+        (segments.length ? "（" + segments.length + " 段）" : "") +
+        (hpLost ? " 生命流失 " + hpLost : "");
     });
     summary.textContent = "出招 → " + (pieces.join("；") || "无") +
       " ｜ " + (damagePieces.join("；") || "无伤害") +

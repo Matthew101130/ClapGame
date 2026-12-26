@@ -121,6 +121,85 @@ class OneByThreeSkill(BaseSkill):
         ]
 
 
+class TwoByTwoSkill(BaseSkill):
+    """生成 2 段、每段 2 点的普通攻击。"""
+
+    metadata = SkillMetadata(
+        skill_id="two_by_two",
+        name="二段二击",
+        description="生成 2 段、每段 2 点的攻击。",
+        cost=CostSpec(),
+        target_rule=TargetRule(min_targets=1, max_targets=1),
+        phase=ResolutionPhase.ATTACK,
+        damage_type=DAMAGE_NORMAL,
+    )
+
+    def generate_attacks(self, ctx, action):
+        return [
+            Attack(
+                source=action.player_id,
+                targets=action.targets,
+                segments=(2, 2),
+                skill_id=self.metadata.skill_id,
+                damage_type=self.metadata.damage_type,
+                declared_targets=action.targets,
+            )
+        ]
+
+
+class ThreeByTwoSkill(BaseSkill):
+    """生成 3 段、每段 2 点的普通攻击。"""
+
+    metadata = SkillMetadata(
+        skill_id="three_by_two",
+        name="三段二击",
+        description="生成 3 段、每段 2 点的攻击。",
+        cost=CostSpec(),
+        target_rule=TargetRule(min_targets=1, max_targets=1),
+        phase=ResolutionPhase.ATTACK,
+        damage_type=DAMAGE_NORMAL,
+    )
+
+    def generate_attacks(self, ctx, action):
+        return [
+            Attack(
+                source=action.player_id,
+                targets=action.targets,
+                segments=(2, 2, 2),
+                skill_id=self.metadata.skill_id,
+                damage_type=self.metadata.damage_type,
+                declared_targets=action.targets,
+            )
+        ]
+
+
+class SkillPlugin:
+    """测试插件：注册给定技能。"""
+
+    def __init__(self, *skills, name: str = "skill_plugin") -> None:
+        self.skills = skills
+        self.name = name
+
+    def install(self, engine: GameEngine) -> None:
+        for skill in self.skills:
+            engine.register_skill(skill)
+
+
+class MaxHpBoostPlugin:
+    """测试插件：使指定玩家的生命值上限与当前生命值 +amount。"""
+
+    name = "max_hp_boost"
+
+    def __init__(self, player_id: str = "B", amount: int = 1) -> None:
+        self.player_id = player_id
+        self.amount = amount
+
+    def install(self, engine: GameEngine) -> None:
+        player = engine.players[self.player_id]
+        player.max_hp += self.amount
+        player.hp += self.amount
+
+
 class BloodRiteSkill(BaseSkill):
     """自定义自伤技能：消耗 1 把刀，对自己造成 2 段×1 点自伤。"""
 

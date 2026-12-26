@@ -7,6 +7,7 @@ import threading
 import unittest
 from urllib import error, request
 
+from clapgame import InvalidActionError
 from clapgame.web.server import GameSession, create_server
 
 
@@ -26,7 +27,7 @@ class GameSessionTests(unittest.TestCase):
         )
         self.assertEqual(state["turn"], 0)
         self.assertFalse(state["can_resolve"])
-        self.assertEqual(len(state["skills"]), 11)
+        self.assertEqual(len(state["skills"]), 10)
         skill_ids = {skill["skill_id"] for skill in state["skills"]}
         for skill_id in (
             "discharge",
@@ -36,6 +37,14 @@ class GameSessionTests(unittest.TestCase):
             "quasar",
         ):
             self.assertIn(skill_id, skill_ids)
+        self.assertNotIn("suicide", skill_ids)
+        skills = {skill["skill_id"]: skill for skill in state["skills"]}
+        self.assertEqual(skills["buy_knife"]["skill_type"], "购买基础资源")
+        self.assertEqual(skills["charge"]["skill_type"], "购买基础资源")
+        self.assertEqual(skills["kill"]["skill_type"], "伤害")
+        self.assertTrue(skills["kill"]["supports_self_damage"])
+        self.assertFalse(skills["buy_knife"]["supports_self_damage"])
+        self.assertNotEqual(skills["worship"]["skill_type"], "购买基础资源")
         self.assertEqual(
             state["players"][0]["resource_items"],
             [{"name": "刀", "amount": 2}, {"name": "电", "amount": 1}],
@@ -62,9 +71,11 @@ class GameSessionTests(unittest.TestCase):
         self.assertTrue(state["can_resolve"])
 
         state = session.resolve()
-        self.assertEqual(state["turn"], 1)
+        self.assertEqual(state["turn"], 2)
         self.assertFalse(state["players"][1]["alive"])
         self.assertEqual(state["history"][0]["final_damage"]["B"], 1)
+        self.assertEqual(state["history"][0]["final_segments"]["B"], [1])
+        self.assertEqual(state["history"][0]["hp_loss"], {"B": 1})
 
     def test_winner_and_game_over_in_state(self):
         session = GameSession(player_count=2, starting_knives=1)
@@ -77,6 +88,31 @@ class GameSessionTests(unittest.TestCase):
         self.assertTrue(state["game_over"])
         self.assertFalse(state["can_resolve"])
         self.assertEqual(state["history"][0]["winner"], "A")
+
+    def test_submit_with_use_self_damage(self):
+        session = GameSession(player_count=2, starting_knives=1)
+
+        state = session.submit(
+            "A", "杀", targets=["B"], amount=1, use_self_damage=True
+        )
+        pending = state["players"][0]["pending"]
+        self.assertTrue(pending["use_self_damage"])
+        self.assertTrue(pending["self_damage"])
+
+        session.submit("B", "买刀")
+        state = session.resolve()
+        self.assertFalse(state["players"][0]["alive"])
+        self.assertTrue(state["players"][1]["alive"])
+        self.assertEqual(state["winner"], "B")
+        history = state["history"][0]
+        self.assertTrue(history["actions"]["A"]["use_self_damage"])
+        self.assertEqual(history["packets"][0]["damage_type"], "self")
+
+    def test_non_damage_skill_rejects_use_self_damage(self):
+        session = GameSession(player_count=2, starting_knives=1)
+
+        with self.assertRaises(InvalidActionError):
+            session.submit("A", "买刀", use_self_damage=True)
 
     def test_example_plugin_skills_are_exposed(self):
         session = GameSession(player_count=2, use_example_plugin=True)
@@ -134,6 +170,8 @@ class WebServerTests(unittest.TestCase):
         self.assertIn("ClapGame 简易前端", body)
         self.assertIn("查看资源", body)
         self.assertIn("resource-menu", body)
+        self.assertIn("使用自伤", body)
+        self.assertIn("技能类型", body)
 
         status, body = self._request("/api/state")
         self.assertEqual(status, 200)
@@ -179,7 +217,7 @@ class WebServerTests(unittest.TestCase):
         status, body = self._request("/api/resolve", {})
         self.assertEqual(status, 200)
         state = json.loads(body)
-        self.assertEqual(state["turn"], 1)
+        self.assertEqual(state["turn"], 2)
         self.assertFalse(state["players"][1]["alive"])
         self.assertEqual(state["winner"], "A")
         self.assertTrue(state["game_over"])
@@ -201,6 +239,54 @@ class WebServerTests(unittest.TestCase):
                 {"player_count": 0},
             )
         self.assertEqual(caught.exception.code, 400)
+
+    def test_use_self_damage_through_http_api(self):
+        self._request(
+            "/api/new",
+            {
+                "player_count": 2,
+                "starting_knives": 1,
+                "starting_electricity": 0,
+                "use_example_plugin": False,
+            },
+        )
+        status, body = self._request(
+            "/api/submit",
+            {
+                "player_id": "A",
+                "skill_id": "杀",
+                "targets": ["B"],
+                "amount": 1,
+                "use_self_damage": True,
+            },
+        )
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertTrue(state["players"][0]["pending"]["use_self_damage"])
+        self.assertTrue(state["players"][0]["pending"]["self_damage"])
+
+        with self.assertRaises(error.HTTPError) as caught:
+            self._request(
+                "/api/submit",
+                {
+                    "player_id": "B",
+                    "skill_id": "买刀",
+                    "use_self_damage": True,
+                },
+            )
+        self.assertEqual(caught.exception.code, 400)
+
+        self._request(
+            "/api/submit",
+            {"player_id": "B", "skill_id": "买刀"},
+        )
+        status, body = self._request("/api/resolve", {})
+        self.assertEqual(status, 200)
+        state = json.loads(body)
+        self.assertFalse(state["players"][0]["alive"])
+        self.assertEqual(state["winner"], "B")
+        self.assertTrue(state["history"][0]["actions"]["A"]["use_self_damage"])
+        self.assertEqual(state["history"][0]["packets"][0]["damage_type"], "self")
 
 
 if __name__ == "__main__":

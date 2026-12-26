@@ -13,6 +13,7 @@
   - `clapgame/skills/basic.py`：初始技能与内置事件监听器
   - `clapgame/plugins/example/`：示例插件（文件夹插件）
   - `clapgame/web/`：标准库 HTTP 服务与前端页面
+  - `clapgame/online/`：多人在线原型（TCP + JSON Lines 服务端与客户端，默认端口 11451）
   - `tests/`：`unittest` 测试
 
 运行全部测试：

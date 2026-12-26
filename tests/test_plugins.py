@@ -13,6 +13,8 @@ from clapgame import (
     FunctionPlugin,
     ORIGIN_SUICIDE_REDIRECT,
     PluginLoadError,
+    SKILL_TYPE_BASIC_RESOURCE,
+    SKILL_TYPE_DAMAGE,
     discover_plugin_folders,
     load_plugin,
     plugins_dir,
@@ -43,6 +45,14 @@ class PluginTests(unittest.TestCase):
             engine.registry.resolve("火球").metadata.skill_id,
             "fireball",
         )
+        self.assertEqual(
+            engine.registry.resolve("冥想").metadata.skill_type,
+            SKILL_TYPE_BASIC_RESOURCE,
+        )
+        self.assertEqual(
+            engine.registry.resolve("火球").metadata.skill_type,
+            SKILL_TYPE_DAMAGE,
+        )
 
         engine.submit("A", "冥想")
         engine.submit("B", "充电")
@@ -61,6 +71,25 @@ class PluginTests(unittest.TestCase):
         self.assertFalse(engine.players["B"].alive)
         self.assertEqual(result.packets[0].segments, (2, 1))
         self.assertTrue(any("[示例插件]" in log for log in result.logs))
+
+    def test_example_plugin_damage_skill_supports_use_self_damage(self):
+        engine = make_engine(("A", "B"))
+        engine.register_plugin(ExamplePlugin())
+
+        engine.submit("A", "冥想")
+        engine.submit("B", "充电")
+        engine.resolve_turn()
+
+        engine.submit("A", "火球", targets=["B"], use_self_damage=True)
+        engine.submit("B", "买刀")
+        result = engine.resolve_turn()
+
+        self.assertTrue(result.actions["A"].use_self_damage)
+        self.assertEqual(result.final_segments["A"], (2, 1))
+        self.assertEqual(result.final_damage["A"], 3)
+        self.assertFalse(engine.players["A"].alive)
+        self.assertEqual(result.final_damage["B"], 0)
+        self.assertTrue(any("自伤" in log for log in result.logs))
 
     def test_plugin_can_add_resource_on_turn_start(self):
         engine = make_engine(("A", "B"))

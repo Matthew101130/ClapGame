@@ -6,11 +6,15 @@ import unittest
 from dataclasses import replace
 
 from clapgame import (
+    DAMAGE_SELF,
     EventPhase,
     InsufficientResourceError,
     InvalidActionError,
     InvalidTargetError,
     ORIGIN_SELF,
+    SKILL_TYPE_BASIC_RESOURCE,
+    SKILL_TYPE_DAMAGE,
+    SKILL_TYPE_OTHER,
     UnknownPlayerError,
     UnknownSkillError,
 )
@@ -398,23 +402,103 @@ class BasicSkillsTests(unittest.TestCase):
         with self.assertRaises(InsufficientResourceError):
             engine.submit("A", "类星体", targets=["B"])
 
-    def test_suicide_deals_self_damage_and_costs_knife(self):
+    def test_skill_types_are_annotated(self):
+        engine = make_engine(("A", "B"))
+        expected = {
+            "买刀": SKILL_TYPE_BASIC_RESOURCE,
+            "充电": SKILL_TYPE_BASIC_RESOURCE,
+            "杀": SKILL_TYPE_DAMAGE,
+            "放电": SKILL_TYPE_DAMAGE,
+            "黑洞": SKILL_TYPE_DAMAGE,
+            "类星体": SKILL_TYPE_DAMAGE,
+            "反转": SKILL_TYPE_OTHER,
+            "防御": SKILL_TYPE_OTHER,
+            "拜佛": SKILL_TYPE_OTHER,
+            "虫洞": SKILL_TYPE_OTHER,
+        }
+        self.assertEqual(
+            set(engine.registry.skills),
+            {engine.registry.canonical_id(key) for key in expected},
+        )
+        for key, expected_type in expected.items():
+            self.assertEqual(
+                engine.registry.resolve(key).metadata.skill_type,
+                expected_type,
+            )
+        # 拜佛虽然获得虫洞，但不应标为“购买基础资源”。
+        self.assertNotEqual(
+            engine.registry.resolve("拜佛").metadata.skill_type,
+            SKILL_TYPE_BASIC_RESOURCE,
+        )
+
+    def test_suicide_skill_is_removed(self):
+        engine = make_engine(("A", "B"))
+
+        self.assertNotIn("suicide", engine.registry)
+        self.assertNotIn("自杀", engine.registry)
+        with self.assertRaises(UnknownSkillError):
+            engine.submit("A", "自杀")
+
+    def test_kill_with_use_self_damage_deals_self_damage_and_costs_knives(self):
         engine = make_engine(("A", "B"), {"A": {"knives": 1}})
 
-        engine.submit("A", "自杀")
+        action = engine.submit(
+            "A", "杀", targets=["B"], amount=1, use_self_damage=True
+        )
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
 
+        self.assertTrue(action.use_self_damage)
         self.assertEqual(engine.players["A"].knives, 0)
         self.assertEqual(result.final_damage["A"], 1)
+        self.assertEqual(result.final_damage["B"], 0)
         self.assertFalse(engine.players["A"].alive)
         self.assertEqual(result.packets[0].origin, ORIGIN_SELF)
+        self.assertEqual(result.packets[0].damage_type, DAMAGE_SELF)
 
-    def test_suicide_requires_knife(self):
+    def test_use_self_damage_requires_damage_skill_type(self):
         engine = make_engine(("A", "B"))
 
-        with self.assertRaises(InsufficientResourceError):
-            engine.submit("A", "自杀")
+        with self.assertRaises(InvalidActionError):
+            engine.submit("A", "买刀", use_self_damage=True)
+
+    def test_discharge_with_use_self_damage_hits_self_not_targets(self):
+        engine = make_engine(("A", "B"), {"A": {"electricity": 2}})
+
+        engine.submit(
+            "A", "放电", targets=["B"], amount=2, use_self_damage=True
+        )
+        engine.submit("B", "充电")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.final_damage, {"A": 2, "B": 0})
+        self.assertEqual(result.final_segments["A"], (2,))
+        self.assertFalse(engine.players["A"].alive)
+        self.assertTrue(engine.players["B"].alive)
+        # B 只获得自己“充电”的 1 格电，不会吸收指向 A 的自伤放电。
+        self.assertEqual(engine.players["B"].electricity, 1)
+
+    def test_black_hole_self_damage_is_not_blocked_by_own_unconditional_defense(self):
+        engine = make_engine(("A", "B"), {"A": {"black_hole": 1}})
+
+        engine.submit("A", "黑洞", targets=["B"], use_self_damage=True)
+        engine.submit("B", "买刀")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.final_damage["A"], 2)
+        self.assertFalse(engine.players["A"].alive)
+        self.assertEqual(engine.players["A"].get_resource("quasar"), 1)
+
+    def test_quasar_self_damage_hits_self(self):
+        engine = make_engine(("A", "B"), {"A": {"quasar": 1}})
+
+        engine.submit("A", "类星体", targets=["B"], use_self_damage=True)
+        engine.submit("B", "买刀")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.final_damage["A"], 4)
+        self.assertFalse(engine.players["A"].alive)
+        self.assertTrue(engine.players["B"].alive)
 
     def test_defend_blocks_damage_and_consumes_electricity(self):
         engine = make_engine(
@@ -481,8 +565,6 @@ class BasicSkillsTests(unittest.TestCase):
             ("杀", "kill"),
             ("discharge", "discharge"),
             ("放电", "discharge"),
-            ("suicide", "suicide"),
-            ("自杀", "suicide"),
             ("buy_knife", "buy_knife"),
             ("买刀", "buy_knife"),
             ("charge", "charge"),

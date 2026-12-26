@@ -1,6 +1,8 @@
-"""初始技能：买刀、杀、放电、自杀、充电、反转、防御、拜佛、虫洞、黑洞、类星体。
+"""初始技能：买刀、杀、放电、充电、反转、防御、拜佛、虫洞、黑洞、类星体。
 
 这些技能只通过注册表接入核心，核心模块不硬编码它们的任何规则。
+“伤害”类技能（杀、放电、黑洞、类星体）在提交时可通过“使用自伤”选项
+以自伤方式结算。
 """
 
 from __future__ import annotations
@@ -17,6 +19,9 @@ from ..core.models import (
     RESOURCE_KNIVES,
     RESOURCE_QUASAR,
     RESOURCE_WORMHOLE,
+    SKILL_TYPE_BASIC_RESOURCE,
+    SKILL_TYPE_DAMAGE,
+    SKILL_TYPE_OTHER,
     Action,
     Attack,
     CostSpec,
@@ -83,6 +88,7 @@ class BuyKnifeSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_BASIC_RESOURCE,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -114,6 +120,7 @@ class KillSkill(BaseSkill):
         ),
         phase=ResolutionPhase.ATTACK,
         damage_type=DAMAGE_NORMAL,
+        skill_type=SKILL_TYPE_DAMAGE,
     )
 
     def generate_attacks(self, ctx: TurnContext, action: Action) -> list[Attack]:
@@ -146,6 +153,7 @@ class DischargeSkill(BaseSkill):
         ),
         phase=ResolutionPhase.ATTACK,
         damage_type=DAMAGE_NORMAL,
+        skill_type=SKILL_TYPE_DAMAGE,
     )
 
     def generate_attacks(self, ctx: TurnContext, action: Action) -> list[Attack]:
@@ -154,41 +162,6 @@ class DischargeSkill(BaseSkill):
                 source=action.player_id,
                 targets=action.targets,
                 segments=(action.amount,),
-                skill_id=self.metadata.skill_id,
-                damage_type=self.metadata.damage_type,
-                declared_targets=action.targets,
-            )
-        ]
-
-
-class SuicideSkill(BaseSkill):
-    """自杀：消耗 1 把刀，对自己造成 1 点自伤。"""
-
-    metadata = SkillMetadata(
-        skill_id="suicide",
-        name="自杀",
-        description="消耗 1 把刀，对自己造成 1 点自伤；声明目标包含反转玩家时转移。",
-        cost=CostSpec(fixed={RESOURCE_KNIVES: 1}),
-        target_rule=TargetRule(
-            min_targets=0,
-            max_targets=None,
-            allow_self=True,
-            allow_others=True,
-            default_all_others=False,
-        ),
-        phase=ResolutionPhase.ATTACK,
-        damage_type=DAMAGE_SELF,
-    )
-
-    def validate(self, ctx: TurnContext, action: Action) -> None:
-        _require_zero_amount(action)
-
-    def generate_attacks(self, ctx: TurnContext, action: Action) -> list[Attack]:
-        return [
-            Attack(
-                source=action.player_id,
-                targets=(action.player_id,),
-                segments=(1,),
                 skill_id=self.metadata.skill_id,
                 damage_type=self.metadata.damage_type,
                 declared_targets=action.targets,
@@ -207,6 +180,7 @@ class ChargeSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_BASIC_RESOURCE,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -232,6 +206,7 @@ class ReverseSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -253,6 +228,7 @@ class DefendSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
     )
 
     def activate(self, ctx: TurnContext, action: Action) -> None:
@@ -275,6 +251,7 @@ class WorshipSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -305,6 +282,7 @@ class WormholeSkill(BaseSkill):
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,
+        skill_type=SKILL_TYPE_OTHER,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -336,6 +314,7 @@ class BlackHoleSkill(BaseSkill):
         target_rule=_ALL_OTHERS,
         phase=ResolutionPhase.ATTACK,
         damage_type=DAMAGE_NORMAL,
+        skill_type=SKILL_TYPE_DAMAGE,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -376,6 +355,7 @@ class QuasarSkill(BaseSkill):
         target_rule=_ALL_OTHERS,
         phase=ResolutionPhase.ATTACK,
         damage_type=DAMAGE_NORMAL,
+        skill_type=SKILL_TYPE_DAMAGE,
     )
 
     def validate(self, ctx: TurnContext, action: Action) -> None:
@@ -413,6 +393,9 @@ def _apply_unconditional_defenses(ctx: TurnContext) -> None:
 
     remaining = []
     for packet in ctx.packets:
+        if packet.damage_type == DAMAGE_SELF:
+            remaining.append(packet)
+            continue
         entry = defenses.get(packet.target)
         blocked = False
         if entry is not None:
@@ -480,13 +463,12 @@ def _grant_discharge_electricity(ctx: TurnContext) -> None:
 
 
 def install_builtin_skills(engine: GameEngine) -> GameEngine:
-    """把十一个初始技能注册到引擎，返回引擎本身便于链式调用。"""
+    """把十个初始技能注册到引擎，返回引擎本身便于链式调用。"""
 
     for skill in (
         BuyKnifeSkill(),
         KillSkill(),
         DischargeSkill(),
-        SuicideSkill(),
         ChargeSkill(),
         ReverseSkill(),
         DefendSkill(),

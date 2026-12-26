@@ -160,7 +160,7 @@ class DamageResolutionTests(unittest.TestCase):
             {"A": {"knives": 1}, "B": {"knives": 1}},
         )
 
-        engine.submit("A", "自杀")
+        engine.submit("A", "杀", targets=["B"], amount=1, use_self_damage=True)
         engine.submit("B", "杀", targets=["A"], amount=1)
         result = engine.resolve_turn()
 
