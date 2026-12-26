@@ -9,6 +9,8 @@ ClapGame/
 ├── README.md
 ├── GameRule.md
 ├── AGENT.md
+├── build_exe.py                 # Windows 下安装 PyInstaller 并打包 ClapGame（onedir 文件夹模式）
+├── main.py                      # 可选源码入口：等价于 python -m clapgame.online.app
 ├── .gitignore
 ├── clapgame/
 │   ├── __init__.py              # 对外导出核心 API
@@ -44,6 +46,8 @@ ClapGame/
 │       ├── server_web.py        # 服务端 Web 控制台（默认 11452）
 │       ├── client_web.py        # 客户端 Web 图形界面代理（默认 11453）
 │       ├── client_desktop.py    # 客户端桌面 WebView 窗口启动器
+│       ├── server_gui.py        # 服务端 Tk 图形窗口（日志输出到多行文本控件）
+│       ├── app.py               # 统一桌面程序入口：角色选择 + server/client 模式
 │       └── static/
 │           ├── server_dashboard.html
 │           └── client_web.html
@@ -479,8 +483,9 @@ WebView 启动策略：优先使用已安装的 `pywebview`（可执行 `pip ins
 3. 每个客户端发送 `ready`（命令行输入 `准备` 或 `ready`，Web 界面点击“准备”）；服务端广播 `player_ready`（已准备/未准备名单）。未全员准备时保持等待；全部 N 人准备后广播 `game_start`（第 0 回合特殊时间状态，`state.turn=0`、`time_state="special"`，此时不出招），随后立即广播 `turn_start`（第 1 回合开始，`state.turn=1`、`time_state="action"`，客户端从此时起提示出招）。
 4. 游戏开始后，存活玩家选择技能、目标、数量（按数量消耗资源的技能）以及是否“使用自伤”（仅“伤害”类技能）；命令行按提示输入，Web 界面使用表单。服务端校验非法出招并返回 `error` 允许重新输入。
 5. 服务端收齐所有存活玩家的出招后**立即统一结算**，向所有客户端广播 `turn_result`：包含出招、伤害包、最终伤害段、最终伤害值、生命流失、死亡、胜者、完整日志以及下一回合 `state`。**为保持同时出招的隐蔽性，服务端只向提交者确认自己的出招（`action_accepted`），不广播任何玩家的提交状态或进度；客户端无法看到别人是否已提交技能。**
-6. 若 `turn_result` 的 `game_over` 为真，服务端立即发出 `rematch`：本局结束，保留所有连接，创建新一局并回到准备阶段（`phase=ready`、`state` 为全新第 0 回合状态、`waiting_players` 为全部玩家）。客户端不退出，命令行重新提示输入准备；Web 客户端会先切换到“总结果”页面（显著显示胜利/失败，以及最终状态与各回合摘要），点击下方“继续”后进入下一局准备界面（`POST /api/continue`）。所有人再次准备后开启下一局（第 2 局、第 3 局……）。只有服务端被显式关闭时客户端才退出。
-7. Web 客户端界面：玩家列表右侧、出招板块上方有生命值面板（突出显示“你的生命”并以分格方式展示所有玩家生命值）；出招板块下方有“我的资源”独立板块，点击展开后以每行四个展示全部资源；战斗中自己死亡会出现“你已死亡”显著提示弹层，可继续观战。
+6. 每回合结算后，Web/WebView 客户端先切换到“第 N 回合结算结果”新界面：展示本回合出招、最终伤害段、生命流失、死亡与日志，下方有“继续”按钮；若不点击，**60 秒后自动继续**（倒计时显示在界面上）。点击“继续”或倒计时结束（`POST /api/round_continue`）后才进入下一界面：普通情况回到下一回合出招界面；若你在本回合死亡则显示“你已死亡”提示；若本局结束则显示胜利/失败总结果页面。未确认本回合结算结果前，后端会拒绝新的出招或准备请求。
+7. 若 `turn_result` 的 `game_over` 为真，服务端立即发出 `rematch`：本局结束，保留所有连接，创建新一局并回到准备阶段（`phase=ready`、`state` 为全新第 0 回合状态、`waiting_players` 为全部玩家）。客户端不退出，命令行重新提示输入准备；Web 客户端先展示本回合结算结果，再展示“总结果”页面（显著显示胜利/失败，以及最终状态与各回合摘要），点击下方“继续”后进入下一局准备界面（`POST /api/continue`）。所有人再次准备后开启下一局（第 2 局、第 3 局……）。只有服务端被显式关闭时客户端才退出。
+8. Web 客户端界面：玩家列表右侧、出招板块上方有生命值面板（突出显示“你的生命”并以分格方式展示所有玩家生命值）；出招板块下方有“我的资源”独立板块，点击展开后以每行四个展示全部资源；战斗中自己死亡会出现“你已死亡”显著提示弹层，可继续观战。
 
 ### 5.3 消息协议（JSON Lines）
 
@@ -562,6 +567,63 @@ python -m unittest tests.test_online -v
 ```
 
 该测试使用本机回环地址与临时端口，覆盖：完整回合流程与广播、结束后 `rematch` 进入下一局、服务端插件信息下发、满员/重复连接/非法消息、握手与空闲超时、非法/重复出招、断线重置大厅、服务端控制台与客户端 Web 界面的完整流程、服务端显式关闭通知。
+
+### 5.6 统一桌面程序与 Windows exe（PyInstaller）
+
+统一桌面程序 `clapgame.online.app`（打包后为 `dist/ClapGame/ClapGame.exe` 及同目录 `_internal` 文件夹）可以根据角色同时作为服务端或客户端：
+
+```bash
+# 图形化角色选择窗口：选择“启动服务端”或“启动客户端”
+python -m clapgame.online.app
+
+# 直接作为服务端：打开 Tk 图形窗口，原有服务端日志输出在多行文本控件中
+python -m clapgame.online.app server --players 2 --knives 1 --plugin example
+
+# 旧版控制台服务端（含 Web 控制台）
+python -m clapgame.online.app server --players 2 --headless
+
+# 直接作为客户端：打开 WebView 桌面客户端窗口
+python -m clapgame.online.app client --name Alice --server-port 11451
+```
+
+服务端图形窗口提供玩家数、监听地址、端口、初始资源、超时等配置，以及“启动服务端 / 停止服务端”按钮；服务端插件改为一个固定高亮样式、文字为“选择插件”的按钮，点击弹出独立窗口，以列表形式展示插件名称、插件描述和右侧的“启用”对钩，勾选并点击确定即可选择插件。所有原有 `clapgame.online` 日志（大厅、准备、插件、回合结算、异常等）都会被收集并滚动显示在窗口下方的多行文本控件中。WebView 页面采用圆角外壳与圆角面板；Windows 下启动时启用 Per-Monitor DPI 感知并调整 Tk 缩放，解决高分辨率下窗口与文字模糊的问题。
+
+在 Windows 上、项目根目录、已激活目标 Python 环境后执行：
+
+```bash
+# 自动为当前环境安装/检查 PyInstaller，并打包 ClapGame（onedir 文件夹模式）
+python build_exe.py
+python build_exe.py --skip-install     # 已安装 PyInstaller 时跳过安装
+```
+
+也可以手动执行：
+
+```bash
+python -m pip install pyinstaller
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name ClapGame ^
+  --paths . --add-data "clapgame/online/static;clapgame/online/static" ^
+  --add-data "clapgame/plugins;clapgame/plugins" --collect-submodules clapgame ^
+  --hidden-import tkinter --hidden-import tkinter.scrolledtext --exclude-module webview clapgame/online/app.py
+```
+
+产物：`dist/ClapGame/ClapGame.exe` 与同目录下的 `_internal` 文件夹（必须整体分发）。以 `clapgame.online.app` 为打包入口（`build_exe.py` 直接以 `clapgame/online/app.py` 作为 PyInstaller 入口脚本）。
+
+> 打包默认为 **onedir（文件夹）模式** 而不是 onefile：onefile 单文件每次启动都要向系统临时目录解压，部分机器会因临时目录权限/清理策略/杀毒软件拦截而报 `Could not create temporary directory`；onedir 模式直接加载同目录文件，不需要创建临时目录，可避免该错误。构建脚本也会自动清理旧的 `dist/ClapGame.exe` 单文件产物。
+
+同一个程序既可作服务端也可作客户端：
+
+```bat
+rem 无参数：打开角色选择窗口（启动服务端 / 启动客户端）
+dist\ClapGame\ClapGame.exe
+
+rem 作为服务端（Tk 窗口，日志显示在多行文本控件中）
+dist\ClapGame\ClapGame.exe server --players 2 --knives 1 --plugin example
+
+rem 作为客户端（WebView 桌面窗口）
+dist\ClapGame\ClapGame.exe client --name Alice --server-port 11451
+```
+
+打包脚本直接调用 PyInstaller，不再使用 `build_tools/` 目录与多份 spec；已内嵌 `clapgame/online/static` 页面资源与 `clapgame/plugins`（示例插件），并收集 `clapgame` 全部子模块。客户端模式不打包 pywebview 依赖，默认使用系统 Edge / Chrome / Chromium 的 `--app` 应用窗口模式（Windows 11 自带 Edge），不可用时回退到默认浏览器。注意：PyInstaller 不支持跨平台交叉编译，Windows exe 必须在 Windows 环境中构建。
 
 ---
 

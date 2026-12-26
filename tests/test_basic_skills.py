@@ -213,7 +213,10 @@ class BasicSkillsTests(unittest.TestCase):
         self.assertEqual(engine.players["B"].electricity, 0)
 
     def test_discharge_can_be_reversed(self):
-        engine = make_engine(("A", "B", "C"), {"A": {"electricity": 1}})
+        engine = make_engine(
+            ("A", "B", "C"),
+            {"A": {"electricity": 1}, "B": {"electricity": 1}},
+        )
 
         engine.submit("A", "放电", targets=["B"], amount=1)
         engine.submit("B", "反转")
@@ -531,7 +534,10 @@ class BasicSkillsTests(unittest.TestCase):
             engine.submit("B", "防御", amount=1)
 
     def test_reverse_reflects_single_target_attack(self):
-        engine = make_engine(("A", "B", "C"), {"A": {"knives": 1}})
+        engine = make_engine(
+            ("A", "B", "C"),
+            {"A": {"knives": 1}, "B": {"electricity": 1}},
+        )
 
         engine.submit("A", "杀", targets=["B"], amount=1)
         engine.submit("B", "反转")
@@ -542,6 +548,13 @@ class BasicSkillsTests(unittest.TestCase):
         self.assertEqual(result.final_damage["B"], 0)
         self.assertFalse(engine.players["A"].alive)
         self.assertTrue(engine.players["B"].alive)
+        self.assertEqual(engine.players["B"].electricity, 0)
+
+    def test_reverse_requires_electricity(self):
+        engine = make_engine(("A", "B"))
+
+        with self.assertRaises(InsufficientResourceError):
+            engine.submit("B", "反转")
 
     def test_one_skill_per_turn(self):
         engine = make_engine(("A", "B"))

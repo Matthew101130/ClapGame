@@ -36,6 +36,7 @@ logger = logging.getLogger("clapgame.online.client_web")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 CLIENT_PAGE_FILE = STATIC_DIR / "client_web.html"
 DEFAULT_WEB_PORT = 11453
+ROUND_RESULT_DISPLAY_SECONDS = 60.0
 
 
 class WebGameBridge:
@@ -77,6 +78,9 @@ class WebGameBridge:
         self.match_history: list[dict[str, Any]] = []
         self.last_match: dict[str, Any] | None = None
         self.result_acknowledged = True
+        self.round_result: dict[str, Any] | None = None
+        self.round_result_acknowledged = True
+        self.round_result_deadline: float | None = None
         self.match_number: int | None = None
         self.action_submitted = False
         self.action_confirmed = False
@@ -323,6 +327,9 @@ class WebGameBridge:
                 self.match_history = []
                 self.last_match = None
                 self.result_acknowledged = True
+                self.round_result = None
+                self.round_result_acknowledged = True
+                self.round_result_deadline = None
                 self.error = None
                 self.error_code = None
                 self._add_event_locked(
@@ -362,6 +369,18 @@ class WebGameBridge:
                     "game_over": bool(message.get("game_over")),
                     "message": message.get("message", ""),
                 }
+                # 每回合结算后先展示“本回合结算结果”界面：可点击继续，或 60 秒后自动继续。
+                self.round_result = {
+                    "turn": message.get("turn"),
+                    "match_number": message.get("match_number", self.match_number),
+                    "result": copy.deepcopy(message.get("result") or {}),
+                    "winner": message.get("winner"),
+                    "game_over": bool(message.get("game_over")),
+                    "message": message.get("message", ""),
+                    "state": copy.deepcopy(self.state),
+                }
+                self.round_result_acknowledged = False
+                self.round_result_deadline = time.time() + ROUND_RESULT_DISPLAY_SECONDS
                 self.action_submitted = False
                 self.action_confirmed = False
                 self.error = None
@@ -470,6 +489,10 @@ class WebGameBridge:
                 raise ConnectionError("尚未连接服务端")
             if self.phase not in ("lobby", "ready"):
                 raise ValueError("当前阶段不能发送准备")
+            if self.round_result is not None and not self.round_result_acknowledged:
+                raise ValueError("请先查看本回合结算结果并点击“继续”")
+            if self.last_match is not None and not self.result_acknowledged:
+                raise ValueError("请先查看本局总结果并点击“继续”")
             if self.ready_sent:
                 return
             self.error = None
@@ -507,6 +530,8 @@ class WebGameBridge:
                 raise ConnectionError("尚未连接服务端")
             if self.phase != "playing" or not self.state:
                 raise ValueError("当前不在出招阶段")
+            if self.round_result is not None and not self.round_result_acknowledged:
+                raise ValueError("请先查看本回合结算结果并点击“继续”")
             if self.player_id not in self.state.get("alive_players", []):
                 raise ValueError("你已经死亡，不能出招")
             if self.action_submitted:
@@ -534,10 +559,22 @@ class WebGameBridge:
     # ------------------------------------------------------------------
     # 状态快照
     # ------------------------------------------------------------------
+    def continue_round_result(self) -> None:
+        """关闭“本回合结算结果”界面，进入下一界面（下一回合 / 死亡提示 / 总结果）。"""
+
+        with self._lock:
+            if self.round_result is None:
+                return
+            self.round_result_acknowledged = True
+            self.round_result_deadline = None
+            self._add_event_locked("继续：关闭本回合结算结果界面", "info")
+
     def continue_after_result(self) -> None:
         """关闭总结果页面，进入下一局准备界面。"""
 
         with self._lock:
+            if self.round_result is not None and not self.round_result_acknowledged:
+                raise ValueError("请先查看本回合结算结果并点击“继续”")
             if self.last_match is None:
                 return
             self.result_acknowledged = True
@@ -545,6 +582,12 @@ class WebGameBridge:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
+            show_round = bool(
+                self.round_result is not None and not self.round_result_acknowledged
+            )
+            remaining = 0.0
+            if show_round and self.round_result_deadline is not None:
+                remaining = max(0.0, self.round_result_deadline - time.time())
             return {
                 "connected": self.connected,
                 "server_closed": self.server_closed,
@@ -560,6 +603,10 @@ class WebGameBridge:
                 "state": copy.deepcopy(self.state),
                 "last_result": copy.deepcopy(self.last_result),
                 "last_match": copy.deepcopy(self.last_match),
+                "round_result": copy.deepcopy(self.round_result),
+                "show_round_result_screen": show_round,
+                "round_result_remaining": round(remaining, 2),
+                "round_result_acknowledged": self.round_result_acknowledged,
                 "show_result_screen": bool(
                     self.last_match is not None and not self.result_acknowledged
                 ),
@@ -658,6 +705,8 @@ class _ClientWebHandler(BaseHTTPRequestHandler):
                 data = self.app.disconnect()
             elif path == "/api/continue":
                 data = self.app.continue_after_result()
+            elif path in ("/api/round_continue", "/api/round-continue"):
+                data = self.app.continue_round_result()
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知路径: {path}"})
                 return
@@ -755,6 +804,10 @@ class ClientWebServer:
             "state": None,
             "last_result": None,
             "last_match": None,
+            "round_result": None,
+            "show_round_result_screen": False,
+            "round_result_remaining": 0.0,
+            "round_result_acknowledged": True,
             "show_result_screen": False,
             "result_acknowledged": True,
             "action_submitted": False,
@@ -841,6 +894,12 @@ class ClientWebServer:
         self.bridge.continue_after_result()
         return self.bridge.snapshot()
 
+    def continue_round_result(self) -> dict[str, Any]:
+        if self.bridge is None:
+            raise ConnectionError("尚未连接服务端")
+        self.bridge.continue_round_result()
+        return self.bridge.snapshot()
+
 
 # ----------------------------------------------------------------------
 # 命令行入口
@@ -885,6 +944,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .dpi import enable_windows_dpi_awareness
+
+    enable_windows_dpi_awareness()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

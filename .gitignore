@@ -1,5 +1,6 @@
 # Python
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 
@@ -11,7 +12,9 @@ ENV/
 
 # Packaging
 build/
+**/build/
 dist/
+**/dist/
 *.egg-info/
 
 # Test, coverage and tooling caches

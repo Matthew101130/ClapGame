@@ -547,12 +547,15 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 200)
 
-        # 本局结束后客户端不退出：先看到结算结果，随后进入第 2 局准备阶段。
+        # 本局结束后客户端不退出：先展示“本回合结算结果”界面（可继续，60 秒后自动继续），
+        # 胜利/总结果界面在此之后才显示。
         ready_a = await self._wait_state(
-            app_a, lambda d: d["phase"] == "ready" and d["last_result"] is not None
+            app_a,
+            lambda d: d["phase"] == "ready" and d["show_round_result_screen"],
         )
         ready_b = await self._wait_state(
-            app_b, lambda d: d["phase"] == "ready" and d["last_result"] is not None
+            app_b,
+            lambda d: d["phase"] == "ready" and d["show_round_result_screen"],
         )
         self.assertEqual(ready_a["last_result"]["winner"], "Alice")
         self.assertEqual(ready_b["last_result"]["winner"], "Alice")
@@ -564,13 +567,38 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(server.phase, server.PHASE_READY)
         self.assertFalse(server._shutting_down)
 
-        # 页面先展示“总结果”新页面（show_result_screen），点击“继续”才回到准备界面。
+        # 每回合结算结果界面：round_result + 60 秒倒计时；总结果界面在其后。
+        self.assertTrue(ready_a["show_round_result_screen"])
+        self.assertEqual(ready_a["round_result"]["turn"], 1)
+        self.assertEqual(ready_a["round_result"]["winner"], "Alice")
+        self.assertGreater(ready_a["round_result_remaining"], 0)
+        self.assertLessEqual(ready_a["round_result_remaining"], 60)
         self.assertTrue(ready_a["show_result_screen"])
         self.assertIsNotNone(ready_a["last_match"])
         self.assertEqual(ready_a["last_match"]["winner"], "Alice")
         self.assertEqual(len(ready_a["last_match"]["rounds"]), 1)
         self.assertEqual(ready_a["last_match"]["final_state"]["alive_players"], ["Alice"])
 
+        # 未确认本回合结算结果前，不能直接进入总结果继续。
+        status, blocked = await asyncio.to_thread(
+            http_json, "POST", base_a + "/api/continue", {}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("error", blocked)
+
+        # 点击“继续”关闭本回合结算结果界面，之后才显示总结果界面。
+        status, after_round_a = await asyncio.to_thread(
+            http_json, "POST", base_a + "/api/round_continue", {}
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(after_round_a["show_round_result_screen"])
+        self.assertTrue(after_round_a["show_result_screen"])
+        status, _ = await asyncio.to_thread(
+            http_json, "POST", base_b + "/api/round_continue", {}
+        )
+        self.assertEqual(status, 200)
+
+        # 再点击总结果界面的“继续”才回到准备界面。
         status, after_continue = await asyncio.to_thread(
             http_json, "POST", base_a + "/api/continue", {}
         )

@@ -196,13 +196,13 @@ class ChargeSkill(BaseSkill):
 
 
 class ReverseSkill(BaseSkill):
-    """反转：本回合进入反转状态。"""
+    """反转：消耗 1 格电，本回合进入反转状态。"""
 
     metadata = SkillMetadata(
         skill_id="reverse",
         name="反转",
-        description="本回合进入反转状态：只反转指向你的那部分伤害；多人反转同一技能只结算一次。",
-        cost=CostSpec(),
+        description="消耗 1 格电，本回合进入反转状态：只反转指向你的那部分伤害；多人反转同一技能只结算一次。",
+        cost=CostSpec(fixed={RESOURCE_ELECTRICITY: 1}),
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
         damage_type=DAMAGE_NONE,

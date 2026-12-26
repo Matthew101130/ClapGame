@@ -22,17 +22,27 @@
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  html { background: #050f10; }
   html, body { margin: 0; min-height: 100%; }
   body {
-    font-family: var(--sans); color: var(--ink); background-color: var(--bg);
-    background-image:
-      linear-gradient(rgba(111, 211, 176, .035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(111, 211, 176, .035) 1px, transparent 1px);
-    background-size: 32px 32px; line-height: 1.55;
+    padding: 12px;
+    font-family: var(--sans); color: var(--ink); background-color: #050f10;
+    line-height: 1.55;
   }
   button, input, select { font: inherit; }
   button { cursor: pointer; }
-  .shell { max-width: 1240px; margin: 0 auto; padding: 24px 24px 44px; }
+  .shell {
+    max-width: 1240px; margin: 0 auto; padding: 24px 24px 44px;
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(rgba(111, 211, 176, .035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(111, 211, 176, .035) 1px, transparent 1px);
+    background-size: 32px 32px;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .35);
+    overflow: hidden;
+  }
   .topbar {
     display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
     padding-bottom: 18px; border-bottom: 1px solid var(--line);
@@ -58,12 +68,12 @@
   .connect-bar {
     display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;
     padding: 14px 18px; margin: 20px 0 16px; border: 1px solid var(--line);
-    border-radius: 8px; background: var(--panel);
+    border-radius: 16px; background: var(--panel);
   }
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field label { font-size: 12px; color: var(--muted); }
   .field input {
-    padding: 7px 10px; border: 1px solid var(--line); border-radius: 5px;
+    padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
     background: #0b191a; color: var(--ink); min-width: 120px;
   }
   .field input:focus, select:focus, button:focus-visible {
@@ -74,7 +84,7 @@
   .field.port input { width: 100px; }
   .field.name input { width: 150px; }
   .btn {
-    padding: 8px 16px; border-radius: 6px; border: 1px solid var(--amber);
+    padding: 8px 16px; border-radius: 10px; border: 1px solid var(--amber);
     background: var(--amber); color: #10201f; font-weight: 600;
   }
   .btn:hover { background: #ffc766; }
@@ -87,7 +97,7 @@
   .connect-note { width: 100%; font-size: 12px; color: var(--muted); }
 
   .banner {
-    margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; font-size: 13px;
+    margin-bottom: 16px; padding: 10px 14px; border-radius: 10px; font-size: 13px;
     border: 1px solid rgba(255, 122, 102, .5); background: rgba(255, 122, 102, .09);
     color: var(--coral);
   }
@@ -95,7 +105,7 @@
 
   .grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 18px; align-items: start; }
   .panel {
-    border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden;
+    border: 1px solid var(--line); border-radius: 16px; background: var(--panel); overflow: hidden;
   }
   .panel + .panel { margin-top: 18px; }
   .panel-head {
@@ -136,7 +146,7 @@
   .hero-empty h2 { margin: 0 0 8px; font-family: var(--serif); font-size: 24px; }
   .hero-empty p { margin: 0 0 14px; color: var(--muted); font-size: 14px; max-width: 60ch; }
   .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
-  .steps li { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font-size: 13px; color: var(--muted); background: rgba(23, 51, 52, .35); }
+  .steps li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--muted); background: rgba(23, 51, 52, .35); }
   .steps strong { display: block; color: var(--ink); font-size: 14px; margin-bottom: 2px; }
 
   .waiting { padding: 28px 26px; }
@@ -153,7 +163,7 @@
   .form-row label.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   .form-row .row-label { font-size: 12px; color: var(--muted); min-width: 64px; }
   select, input[type="number"] {
-    padding: 7px 10px; border: 1px solid var(--line); border-radius: 5px;
+    padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
     background: #0b191a; color: var(--ink);
   }
   select { min-width: 260px; max-width: 100%; }
@@ -165,22 +175,22 @@
   .hint.warn { color: var(--amber); }
   .pending-box {
     margin-top: 14px; padding: 12px 14px; border: 1px solid rgba(242, 184, 75, .45);
-    border-radius: 6px; background: rgba(242, 184, 75, .08); color: var(--amber); font-size: 13px;
+    border-radius: 10px; background: rgba(242, 184, 75, .08); color: var(--amber); font-size: 13px;
   }
-  .dead-box { padding: 18px; border: 1px solid rgba(255, 122, 102, .35); border-radius: 6px; color: var(--coral); background: rgba(255, 122, 102, .07); font-size: 14px; }
+  .dead-box { padding: 18px; border: 1px solid rgba(255, 122, 102, .35); border-radius: 10px; color: var(--coral); background: rgba(255, 122, 102, .07); font-size: 14px; }
 
-  .result-panel { margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+  .result-panel { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow: hidden; }
   .result-panel h3 { margin: 0; padding: 11px 16px; font-family: var(--serif); font-size: 16px; border-bottom: 1px solid var(--line); background: rgba(23, 51, 52, .45); }
   .result-body { padding: 12px 16px 14px; font-size: 13px; }
   .result-body ul { margin: 6px 0 0; padding-left: 18px; }
   .result-body li { margin: 2px 0; }
   .damage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-top: 10px; }
-  .damage-cell { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: rgba(23, 51, 52, .3); }
+  .damage-cell { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(23, 51, 52, .3); }
   .damage-cell strong { font-family: var(--mono); color: var(--amber); }
   .damage-cell .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
   details.logs { margin-top: 12px; }
   details.logs summary { cursor: pointer; color: var(--blue); font-size: 13px; }
-  details.logs pre { margin: 8px 0 0; padding: 10px 12px; background: #081314; border-radius: 5px; color: #b7d8cf; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+  details.logs pre { margin: 8px 0 0; padding: 10px 12px; background: #081314; border-radius: 9px; color: #b7d8cf; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
   .winner-big { font-family: var(--serif); font-size: 28px; color: var(--amber); margin: 0 0 4px; }
   .finished { padding: 22px 24px; }
   .finished p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
@@ -190,7 +200,7 @@
   .main-col .panel + .panel { margin-top: 0; }
 
   .life-panel {
-    border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 16px; background: var(--panel);
     padding: 12px 16px 14px;
   }
   .life-me {
@@ -208,7 +218,7 @@
   .life-title h3 { margin: 0; font-family: var(--serif); font-size: 15px; }
   .life-title .hint { margin: 0; }
   .life-all { display: flex; flex-wrap: wrap; gap: 8px 18px; }
-  .life-player { display: flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: rgba(23, 51, 52, .3); font-size: 13px; }
+  .life-player { display: flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 10px; background: rgba(23, 51, 52, .3); font-size: 13px; }
   .life-player.me { border-color: rgba(242, 184, 75, .65); background: rgba(242, 184, 75, .08); }
   .life-player.dead { border-color: rgba(255, 122, 102, .35); opacity: .78; }
   .life-player .id { font-family: var(--mono); font-weight: 700; color: var(--amber); }
@@ -234,7 +244,7 @@
     padding: 2px 16px 16px;
   }
   .resource-cell {
-    border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px;
+    border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px;
     background: rgba(23, 51, 52, .35); min-width: 0;
   }
   .resource-cell .name { font-size: 12px; color: var(--muted); }
@@ -243,7 +253,7 @@
 
   /* 总结果新页面 */
   .result-screen {
-    border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 16px; background: var(--panel);
     padding: 30px 34px 34px; margin-top: 20px;
   }
   .result-verdict { font-family: var(--serif); font-size: 46px; font-weight: 700; margin: 0 0 4px; line-height: 1.1; }
@@ -257,11 +267,15 @@
   .result-players th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
   .result-players td { padding: 8px 8px 8px 0; border-bottom: 1px dashed var(--line); }
   .result-players tr:last-child td { border-bottom: 0; }
-  .result-round { border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; margin-top: 8px; background: rgba(23, 51, 52, .3); }
+  .result-round { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin-top: 8px; background: rgba(23, 51, 52, .3); }
   .result-round summary { cursor: pointer; font-size: 13px; color: var(--ink); }
   .result-round pre { margin: 8px 0 0; padding: 8px 10px; background: #081314; border-radius: 5px; color: #b7d8cf; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
   .continue-row { margin-top: 26px; display: flex; justify-content: center; }
   .continue-btn { padding: 12px 46px; font-size: 17px; font-family: var(--serif); }
+  .round-title { margin: 0 0 14px; font-family: var(--serif); font-size: 34px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+  .round-sub { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .round-footer { margin-top: 24px; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; }
+  .round-countdown { font-family: var(--mono); font-size: 13px; color: var(--amber); }
 
   /* 死亡/胜利/失败显著提示 */
   .death-overlay {
@@ -270,7 +284,7 @@
   }
   .death-card {
     max-width: 440px; width: 100%; text-align: center; padding: 28px 30px;
-    border: 2px solid rgba(255, 122, 102, .7); border-radius: 10px; background: var(--panel);
+    border: 2px solid rgba(255, 122, 102, .7); border-radius: 16px; background: var(--panel);
   }
   .death-card h2 { margin: 0 0 8px; font-family: var(--serif); font-size: 34px; color: var(--coral); }
   .death-card p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
@@ -382,6 +396,7 @@
     </div>
   </main>
 
+  <section class="result-screen round-result-screen" id="round-result-screen" hidden></section>
   <section class="result-screen" id="result-screen" hidden></section>
 </div>
 
@@ -406,6 +421,8 @@
   var lastStageKey = null;
   var lastEventsKey = "";
   var lastResultScreenKey = null;
+  var lastRoundScreenKey = null;
+  var roundContinueBusy = false;
   var resourcesExpanded = false;
   var deathAlertShown = false;
   var busy = false;
@@ -890,6 +907,100 @@
     }).join("");
   }
 
+  function updateRoundCountdown(data) {
+    var el = $("round-countdown");
+    if (!el) { return; }
+    var remaining = Number(data.round_result_remaining || 0);
+    var seconds = Math.max(0, Math.ceil(remaining));
+    el.textContent = seconds > 0
+      ? (seconds + " 秒后自动进入下一界面")
+      : "即将自动进入下一界面……";
+  }
+
+  function renderRoundResultScreen(data) {
+    var box = $("round-result-screen");
+    var rr = data.round_result;
+    if (!rr) { box.hidden = true; box.innerHTML = ""; return; }
+    var key = JSON.stringify(rr);
+    if (key === lastRoundScreenKey && !box.hidden) {
+      updateRoundCountdown(data);
+      return;
+    }
+    lastRoundScreenKey = key;
+    var r = rr.result || {};
+    var actions = r.actions || {};
+    var actionIds = Object.keys(actions);
+    var actionHtml = actionIds.length ? '<div><strong>出招</strong><ul>' + actionIds.map(function (pid) {
+      var a = actions[pid];
+      var targets = (a.targets || []).length ? " → " + esc(a.targets.join(", ")) : "";
+      var selfText = a.use_self_damage ? " · 使用自伤" : "";
+      return '<li><strong>' + esc(pid) + '</strong>：' + esc(a.name) + '（' + esc(a.skill_id) + '）' +
+        targets + ' · 数量 ' + esc(a.amount) + selfText + '</li>';
+    }).join("") + '</ul></div>' : '<div class="hint">本回合无出招记录。</div>';
+
+    var fd = r.final_damage || {};
+    var fs = r.final_segments || {};
+    var hl = r.hp_loss || {};
+    var damageIds = Object.keys(fd).filter(function (pid) {
+      return fd[pid] || (fs[pid] || []).length || hl[pid];
+    });
+    var damageHtml = damageIds.length ? '<div class="damage-grid">' + damageIds.map(function (pid) {
+      var segs = fs[pid] || [];
+      return '<div class="damage-cell"><strong>' + esc(pid) + '</strong> 最终伤害 ' + esc(fd[pid]) +
+        '<div class="mono">伤害段 [' + esc(segs.join(", ")) + '] · 生命流失 ' + esc(hl[pid] || 0) + '</div></div>';
+    }).join("") + '</div>' : '<p class="hint">本回合没有玩家受到伤害。</p>';
+
+    var deaths = r.deaths || [];
+    var summary = "死亡：" + (deaths.length ? esc(deaths.join(", ")) : "无");
+    if (rr.game_over) {
+      summary += "｜本局结束：" + (rr.winner ? "胜者 " + esc(rr.winner) : "无胜者");
+    }
+    var logs = r.logs || [];
+    var logsHtml = logs.length
+      ? '<details class="logs"><summary>查看本回合完整日志（' + logs.length + ' 条）</summary><pre>' +
+        esc(logs.join("\n")) + '</pre></details>'
+      : "";
+
+    box.innerHTML =
+      '<h2 class="round-title">第 ' + esc(rr.turn) + ' 回合结算结果</h2>' +
+      '<p class="round-sub">本回合所有玩家已提交出招并完成结算。请查看结果后点击“继续”；' +
+      '若不操作，<strong>60 秒</strong>后会自动进入下一界面。</p>' +
+      actionHtml + damageHtml +
+      '<p class="hint" style="margin-top:10px">' + summary + '</p>' + logsHtml +
+      '<div class="round-footer">' +
+      '<span class="round-countdown" id="round-countdown"></span>' +
+      '<button class="btn mint continue-btn" id="round-continue-btn" type="button">继续</button>' +
+      '</div>';
+    box.hidden = false;
+    var btn = $("round-continue-btn");
+    if (btn) { btn.addEventListener("click", function () { continueRoundResult(false); }); }
+    updateRoundCountdown(data);
+  }
+
+  async function continueRoundResult(auto) {
+    if (roundContinueBusy) { return; }
+    roundContinueBusy = true;
+    var btn = $("round-continue-btn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = auto ? "自动继续……" : "进入下一界面……";
+    }
+    try {
+      snap = await api("/api/round_continue", {});
+      lastRoundScreenKey = null;
+      lastStageKey = null;
+      lastResultScreenKey = null;
+      lastEventsKey = "";
+      $("death-overlay").hidden = true;
+      await refresh(true);
+    } catch (err) {
+      setBanner(err.message, false);
+      if (btn) { btn.disabled = false; btn.textContent = "继续"; }
+    } finally {
+      roundContinueBusy = false;
+    }
+  }
+
   function renderResultScreen(data) {
     var box = $("result-screen");
     var match = data.last_match;
@@ -987,6 +1098,11 @@
     var overlay = $("death-overlay");
     var player = findPlayer(data);
     var playing = data.phase === "playing";
+    // 本回合结算结果界面优先显示；死亡/胜利界面在它之后显示。
+    if (data.show_round_result_screen) {
+      overlay.hidden = true;
+      return;
+    }
     if (data.show_result_screen) {
       overlay.hidden = true;
       deathAlertShown = false;
@@ -1036,29 +1152,45 @@
       renderRail(data);
       renderEvents(data);
 
-      var showResult = !!data.show_result_screen;
+      // 界面优先级：本回合结算结果（含 60 秒自动继续） > 本局总结果/胜利/死亡 > 正常对局界面。
+      var showRound = !!data.show_round_result_screen;
+      var showResult = !showRound && !!data.show_result_screen;
+      var showGrid = !showRound && !showResult;
       var grid = document.querySelector(".grid");
       var connectBar = document.querySelector(".connect-bar");
       var resultScreen = $("result-screen");
-      if (grid) { grid.hidden = showResult; }
-      if (connectBar) { connectBar.hidden = showResult; }
+      var roundScreen = $("round-result-screen");
+      if (grid) { grid.hidden = !showGrid; }
+      if (connectBar) { connectBar.hidden = !showGrid; }
       resultScreen.hidden = !showResult;
-      if (showResult) {
-        renderResultScreen(data);
-      } else {
+      roundScreen.hidden = !showRound;
+      if (showRound) {
         lastResultScreenKey = null;
         resultScreen.innerHTML = "";
-        renderLife(data);
-        renderResources(data);
-        var key = stageKey(data);
-        if (force || key !== lastStageKey) {
-          lastStageKey = key;
-          renderStage(data);
+        renderRoundResultScreen(data);
+        if ((Number(data.round_result_remaining) || 0) <= 0 && !roundContinueBusy) {
+          continueRoundResult(true);
+        }
+      } else {
+        lastRoundScreenKey = null;
+        roundScreen.innerHTML = "";
+        if (showResult) {
+          renderResultScreen(data);
+        } else {
+          lastResultScreenKey = null;
+          resultScreen.innerHTML = "";
+          renderLife(data);
+          renderResources(data);
+          var key = stageKey(data);
+          if (force || key !== lastStageKey) {
+            lastStageKey = key;
+            renderStage(data);
+          }
         }
       }
       updateDeathAlert(data);
 
-      if (showResult) {
+      if (showRound || showResult) {
         setBanner("");
       } else if (data.error && !data.connected && data.phase !== "finished") {
         setBanner(data.error, false);

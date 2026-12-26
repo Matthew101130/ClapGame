@@ -142,7 +142,10 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(seen, list(EventPhase))
 
     def test_plugin_can_register_custom_self_damage_skill(self):
-        engine = make_engine(("A", "B", "C"), {"A": {"knives": 1}})
+        engine = make_engine(
+            ("A", "B", "C"),
+            {"A": {"knives": 1}, "B": {"electricity": 1}},
+        )
         engine.register_plugin(BloodRitePlugin())
 
         engine.submit("A", "blood_rite", targets=["B"])

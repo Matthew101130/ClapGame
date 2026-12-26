@@ -236,7 +236,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _report_error(message: str) -> None:
+    """输出错误；打包为无控制台 exe 时额外弹出 Windows 消息框。"""
+
+    try:
+        print(message, file=sys.stderr)
+    except Exception:
+        pass
+    if platform.system() == "Windows" and getattr(sys, "frozen", False):
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(0, message, "ClapGame 客户端", 0x10)
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    from .dpi import enable_windows_dpi_awareness
+
+    enable_windows_dpi_awareness()
     parser = build_parser()
     args = parser.parse_args(argv)
     app = ClientWebServer(
@@ -249,10 +268,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         app.start()
     except OSError as exc:
-        print(f"[错误] 无法启动本地客户端 Web 服务（端口可能被占用）：{exc}")
+        _report_error(f"[错误] 无法启动本地客户端 Web 服务（端口可能被占用）：{exc}")
         return 1
     url = f"http://{args.web_host}:{app.port}/"
-    print(f"[WebView] 本地客户端页面：{url}")
+    try:
+        print(f"[WebView] 本地客户端页面：{url}")
+    except Exception:
+        pass
     try:
         mode = open_client_window(
             url,
@@ -261,11 +283,20 @@ def main(argv: list[str] | None = None) -> int:
             height=args.height,
             engine=args.engine,
         )
-        print(f"[WebView] 窗口已关闭（模式：{mode}）。")
+        try:
+            print(f"[WebView] 窗口已关闭（模式：{mode}）。")
+        except Exception:
+            pass
     except KeyboardInterrupt:
-        print("\n[WebView] 已关闭。")
+        try:
+            print("\n[WebView] 已关闭。")
+        except Exception:
+            pass
     except RuntimeError as exc:
-        print(f"[错误] {exc}")
+        _report_error(f"[错误] {exc}")
+        return 1
+    except Exception as exc:  # pragma: no cover - 无控制台 exe 的兜底提示
+        _report_error(f"[错误] 客户端启动失败：{exc}")
         return 1
     finally:
         app.stop()
