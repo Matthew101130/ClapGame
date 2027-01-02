@@ -1,3 +1,12 @@
+/* 客户端共用的居中规则。横向空间不足时从行首排起，保证第一项可滚动到。 */
+.cg-center-block { margin-inline: auto }
+.cg-center-text { text-align: center }
+.cg-center-grid { display: grid; place-items: center }
+.cg-center-row, .cg-question, .cg-question-actions {
+  display: flex; align-items: center; justify-content: safe center;
+}
+.cg-center-overlay, #cg-notice { left: 50%; translate: -50% 0 }
+
 /* 牌桌控件使用自身尺寸，随可用空间和席位数量一起缩放。 */
 .cg-board {
   position: relative; isolation: isolate; width: 100%; height: 100%; margin: auto;
@@ -101,7 +110,7 @@
 @keyframes cg-pop { from { opacity: 0; transform: scale(1.55) } }
 @keyframes cg-hit { 15%,55% { transform: translateX(6%); filter: brightness(1.8) } 35%,75% { transform: translateX(-5%) } }
 
-.cg-question, .cg-question-actions { display: flex; flex-wrap: wrap; gap: 5px 10px; justify-content: center; align-items: center }
+.cg-question, .cg-question-actions { flex-wrap: wrap; gap: 5px 10px }
 .cg-question form { display: contents }
 .cg-question-actions { flex-basis: 100% }
 .cg-question {
@@ -115,7 +124,7 @@
 }
 .cg-question form button[type=submit] { background: #963b29; color: #fff7e8 }
 #cg-notice {
-  position: fixed; z-index: 80; inset: 10% auto auto 50%; transform: translateX(-50%); pointer-events: none;
+  position: fixed; z-index: 80; top: 10%; pointer-events: none;
   white-space: pre-line; color: #ffedc1; background: #0c222bec; border: 1px solid #c5a367; padding: .55em 1.3em;
   font-size: 15px; border-radius: 4px; box-shadow: 0 4px 18px #020c17a8; max-width: 90vw; overflow-wrap: anywhere;
 }

@@ -32,7 +32,7 @@
   button, input, select { font: inherit; }
   button { cursor: pointer; }
   .shell {
-    max-width: 1240px; margin: 0 auto; padding: 24px 24px 44px;
+    max-width: 1240px; padding: 24px 24px 44px;
     background-color: var(--bg);
     background-image:
       linear-gradient(rgba(111, 211, 176, .035) 1px, transparent 1px),
@@ -182,7 +182,7 @@
     border-top-right-radius: 0; border-bottom-right-radius: 0;
   }
   .skill-detail-toggle {
-    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 auto;
     padding: 0 12px; border: 1px solid var(--line); border-left: 0;
     border-radius: 0 10px 10px 0; background: #0b191a; color: var(--amber);
     font-family: var(--sans); font-size: 13px; font-weight: 600; letter-spacing: .08em;
@@ -259,7 +259,7 @@
   .skill-option-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .skill-option-check { position: absolute; top: 6px; right: 8px; font-size: 11px; color: var(--amber); }
   .skill-empty, .skill-group-title, .skill-detail-inner, .skill-desc { overflow-wrap: anywhere; }
-  .skill-empty { padding: 26px 10px; text-align: center; color: var(--muted); font-size: 13px; }
+  .skill-empty { padding: 26px 10px; color: var(--muted); font-size: 13px; }
   .skill-panel-foot {
     flex: 0 0 auto; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--line);
@@ -410,14 +410,14 @@
   .result-round { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin-top: 8px; background: rgba(23, 51, 52, .3); }
   .result-round summary { cursor: pointer; font-size: 13px; color: var(--ink); }
   .result-round pre { margin: 8px 0 0; padding: 8px 10px; background: #081314; border-radius: 5px; color: #b7d8cf; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
-  .continue-row { margin-top: 26px; display: flex; justify-content: center; }
+  .continue-row { margin-top: 26px; }
   .continue-btn { padding: 12px 46px; font-size: 17px; font-family: var(--serif); }
-  .round-footer { margin-top: 24px; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; }
+  .round-footer { margin-top: 24px; gap: 18px; flex-wrap: wrap; }
   .round-countdown { font-family: var(--mono); font-size: 13px; color: var(--amber); }
 
   /* buff 选择与回合外询问 */
   .buff-current { font-size: 12px; color: var(--muted); }
-  .buff-confirm { display: grid; justify-items: center; gap: 8px; text-align: center; }
+  .buff-confirm { gap: 8px; }
   .buff-current strong { color: var(--amber); font-family: var(--mono); }
   .buff-character {
     display: inline-grid; grid-template-columns: minmax(0, 1fr); justify-items: start;
@@ -469,7 +469,7 @@
 <link rel="stylesheet" href="/game_ui.css">
 </head>
 <body>
-<div class="shell">
+<div class="shell cg-center-block">
   <header class="topbar">
     <div class="brand">
       <h1>Clap<span>Game</span></h1>
@@ -700,7 +700,7 @@
             '</button>';
         }).join("") + '</div></div>';
     });
-    return html || '<div class="skill-empty">没有匹配的' + esc(config.label) + '，请调整搜索或筛选条件。</div>';
+    return html || '<div class="skill-empty cg-center-text">没有匹配的' + esc(config.label) + '，请调整搜索或筛选条件。</div>';
   }
 
   function skillDetailRowsHtml(rows) {
@@ -1007,7 +1007,7 @@
     var summary = [selected.attributes_text].concat(skills).filter(Boolean).join(" · ");
     stage.innerHTML = html + '<div class="form-row skill-row" id="picker-row"></div>' +
       '<div class="skill-desc">' + esc(summary) + '</div>' +
-      '<div class="buff-confirm">' +
+      '<div class="buff-confirm cg-center-grid cg-center-text">' +
         '<button class="btn mint" id="buff-confirm-btn" type="button">确认选择</button>' +
         '<span class="hint">每个角色只能选一次，确认后轮到下一位玩家。</span></div></div>';
     renderPicker({
@@ -1228,7 +1228,7 @@
           '<span class="skill-trigger-type">' + esc(item.group) + '</span></span>' +
           '<span class="skill-trigger-caret" aria-hidden="true">▾</span>' +
         '</button>' +
-        '<button type="button" class="skill-detail-toggle" id="skill-detail-toggle" aria-controls="skill-detail-drawer" aria-expanded="' +
+        '<button type="button" class="skill-detail-toggle cg-center-row" id="skill-detail-toggle" aria-controls="skill-detail-drawer" aria-expanded="' +
           (skillDetailOpen ? "true" : "false") + '" aria-label="查看' + title + '" title="查看' + title + '">' +
           '<span class="skill-detail-label">详情</span>' +
         '</button>' +
@@ -1634,7 +1634,7 @@
     if (removeTable) removeTable();
     tableKey = null;
     box.innerHTML = '<div id="round-table" aria-label="本回合出招与受击"></div>' +
-      '<div class="round-footer"><strong>第 ' + esc(rr.turn) + ' 回合</strong>' +
+      '<div class="round-footer cg-center-row"><strong>第 ' + esc(rr.turn) + ' 回合</strong>' +
       '<span class="round-countdown" id="round-countdown"></span>' +
       '<button class="btn mint continue-btn" id="round-continue-btn" type="button">继续</button></div>' +
       '<details class="logs"><summary>本回合战报</summary><pre>' + esc(rr.result.logs.join("\n")) + '</pre></details>';
@@ -1734,7 +1734,7 @@
       '<table class="result-players"><thead><tr><th>玩家</th><th>状态</th><th>生命</th><th>资源</th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table>' +
       '<h3 class="result-section-title">各回合摘要</h3>' + roundsHtml +
-      '<div class="continue-row"><button class="btn mint continue-btn" id="continue-btn" type="button">继续</button></div>';
+      '<div class="continue-row cg-center-row"><button class="btn mint continue-btn" id="continue-btn" type="button">继续</button></div>';
     box.hidden = false;
     var continueBtn = $("continue-btn");
     if (continueBtn) { continueBtn.addEventListener("click", continueAfterResult); }

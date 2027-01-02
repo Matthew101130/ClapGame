@@ -174,12 +174,24 @@ const ClapUI = (() => {
       }
       return {hero, card};
     });
-    const resize = new ResizeObserver(() => {
+    let previousOverflow;
+    function layout() {
       arrange(board, slots, !!round);
+      // 牌桌比容器宽时，初次显示和宽度变化后将自己的席位对准中线。
+      // 仅高度变化时保留玩家手动滚动到的位置。
+      const overflow = board.offsetWidth - root.clientWidth;
+      if (overflow !== previousOverflow) {
+        root.scrollLeft = overflow / 2;
+        previousOverflow = overflow;
+      }
+    }
+    const resize = new ResizeObserver(() => {
+      layout();
       onResize?.();
     });
+    resize.observe(root);
     resize.observe(board);
-    arrange(board, slots, !!round);
+    layout();
     if (round) animateRound(board, slots, result, final);
     return () => resize.disconnect();
   }

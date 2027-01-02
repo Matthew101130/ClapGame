@@ -70,7 +70,7 @@ async function poll() {
 function openSheet(title, html) {
   keepNotice();
   sheet.innerHTML = `<button class="close" aria-label="关闭">×</button>
-    <h2 id="sheet-title">${e(title)}</h2>${html}`;
+    <h2 id="sheet-title" class="cg-center-text">${e(title)}</h2>${html}`;
   sheet.querySelector(".close").onclick = () => sheet.close();
   if (!sheet.open) sheet.showModal();
 }
@@ -129,14 +129,14 @@ document.querySelector("nav").onclick = event => {
     <p>点击招式名看消耗和效果。切换分类或使用「招式谱」查找全部技能。</p>
     <h3>本桌插件</h3>${data.plugins.map(p => `<p>${e(p.name)}　${e(p.description)}</p>`).join("") || "无"}`);
   if (tool === "leave") {
-    openSheet("确定离席？", '<div class="buttons"><button class="primary" id="leave">确认退出</button></div>');
+    openSheet("确定离席？", '<div class="buttons cg-center-row"><button class="primary" id="leave">确认退出</button></div>');
     $("leave").onclick = () => send("disconnect");
   }
 };
 
 function lobby() {
   if (!data.connected || data.phase === "closed") {
-    game.innerHTML = `<form id="login" class="panel"><h1>水墨牌桌</h1>
+    game.innerHTML = `<form id="login" class="panel cg-center-text"><h1>水墨牌桌</h1>
       <p>联机对战</p>
       <div class="fields"><label>服务端<input required name="host" value="${e(defaults.host || "127.0.0.1")}"></label>
       <label>端口<input required name="port" type="number" min="1" max="65535" value="${e(defaults.port || 11451)}"></label></div>
@@ -155,9 +155,9 @@ function lobby() {
   const buff = data.state?.buff;
   if (data.phase === "time_zero" && buff?.active) return chooseBuff(buff);
   const title = data.phase === "time_zero" ? "即将开局" : ready && data.players.length >= 2 ? "准备开局" : "等待入席";
-  game.innerHTML = `<section class="panel"><h1>${title}</h1>
+  game.innerHTML = `<section class="panel cg-center-text"><h1>${title}</h1>
     <p>已入席 ${data.players.length} / ${data.max_players}</p>
-    <div class="seats">${data.players.map((id,i) =>
+    <div class="seats cg-center-row">${data.players.map((id,i) =>
       `<div>${portrait(i)}<b>${e(id)}${id===data.player_id ? "（我）" : ""}</b>
       <small>${data.ready_players.includes(id) ? "已准备" : "已入席"}</small></div>`).join("")}</div>
     ${data.plugins.map(p => `<p>${e(p.name)} · ${e(p.description)}</p>`).join("")}
@@ -167,7 +167,7 @@ function lobby() {
 
 function chooseBuff(buff) {
   const mine = buff.current_player === data.player_id;
-  game.innerHTML = `<section class="panel wide"><h2>${mine ? "选择角色" : "等待 " + e(buff.current_player) + " 选择"}</h2>
+  game.innerHTML = `<section class="panel wide cg-center-text"><h2>${mine ? "选择角色" : "等待 " + e(buff.current_player) + " 选择"}</h2>
     <p>${buff.order.map(id => e(id) + (buff.players[id]?.character ? " · " + e(buff.players[id].character) : "")).join(" → ")}</p>
     <div id="choices"></div><div id="buff-info"></div></section>`;
   if (!mine) return;
@@ -257,11 +257,12 @@ function play() {
   if (!player) { game.textContent = "等待玩家资料…"; return; }
   game.innerHTML = `<div class="table">
     <section id="opponents" aria-label="玩家席位"></section>
-    <div id="controls"><section id="move" aria-label="本回合招式"></section>
+    <div id="controls"><section id="move" class="cg-center-block cg-center-text" aria-label="本回合招式"></section>
       <div id="question" aria-live="polite" hidden></div></div>
     <svg id="aim" aria-hidden="true"></svg>
     <footer>
-      <section class="hand"><div id="filters"></div><div id="cards" aria-label="招式牌"></div></section>
+      <section class="hand"><div id="filters" class="cg-center-row"></div>
+        <div id="cards" class="cg-center-row" aria-label="招式牌"></div></section>
       <section class="stock"><button id="stock" title="查看全部资源">我的资源 <span>＋</span></button>
         <div>${resources(player)}</div></section>
     </footer></div>`;
@@ -335,7 +336,7 @@ function renderMove() {
   if (data.action_submitted || !skill) {
     const waiting = data.action_confirmed ? "已出招，等待揭晓" : "正在出招…";
     const prompt = own().alive ? "请选择招式" : "已阵亡 · 观战中";
-    move.innerHTML = `<div class="call" role="status"><h2>${data.action_submitted ? waiting : prompt}</h2>
+    move.innerHTML = `<div class="call cg-center-block" role="status"><h2 class="cg-center-row">${data.action_submitted ? waiting : prompt}</h2>
       <p>${data.action_submitted ? e(skill?.name || "") + "　所有人出招后同时结算" : own().alive ? "点击下方招式牌" : "有烤鱼时可尝试吃鱼复活"}</p></div>`;
     for (const button of game.querySelectorAll(".hand button")) button.disabled = !!data.action_submitted;
     syncTargets();
@@ -343,13 +344,13 @@ function renderMove() {
   }
   const fixed = Object.entries(skill.cost.fixed).map(([k,n]) => label(k) + " × " + n).join("、");
   move.innerHTML = `<form id="action" autocomplete="off">
-    <div class="summary"><button type="button" id="detail" title="查看招式详情">${e(skill.name)} ⓘ</button>
+    <div class="summary cg-center-row"><button type="button" id="detail" title="查看招式详情">${e(skill.name)} ⓘ</button>
       <span id="hint"></span>
       ${fixed ? `<span>消耗 ${e(fixed)}</span>` : ""}
       ${supportsSelf(skill) ? `<label title="${e(SELF_DAMAGE_HINT)}"><input type="checkbox" id="self" ${draft.self ? "checked":""}> 使用自伤</label>` : ""}
     </div>
-    <div id="params"></div>
-    <div class="buttons"><button class="plain" id="cancel" type="button">取消</button>
+    <div id="params" class="cg-center-row"></div>
+    <div class="buttons cg-center-row"><button class="plain" id="cancel" type="button">取消</button>
       <button id="submit" class="primary">出招</button></div></form>`;
   $("detail").onclick = () => openSheet(skill.name,
     `<p>${e(skill.description)}</p><p>固定消耗　${e(fixed || "无")}</p>
@@ -361,6 +362,7 @@ function renderMove() {
   $("cancel").onclick = () => choose(null);
   appendSkillParamInputs($("params"), skill, draft.params);
   for (const input of $("params").querySelectorAll("input")) {
+    input.classList.add("cg-center-text");
     const key = input.dataset.param;
     const row = input.parentNode;
     const resource = skill.cost.param_costs[key];
@@ -478,7 +480,7 @@ function roundResult() {
   const record = data.round_result;
   game.innerHTML = `<section class="battle">
     <div id="showdown" aria-label="本回合出招与受击"></div>
-    <div class="buttons"><small><span id="remaining"></span> 秒后自动继续</small>
+    <div class="buttons cg-center-row"><small><span id="remaining"></span> 秒后自动继续</small>
       <button class="primary" id="next">继续</button></div></section>`;
   removeTable = ClapUI.table($("showdown"), record.state.players, data.player_id, {round:record});
   $("next").onclick = () => send("round_continue");
@@ -486,12 +488,12 @@ function roundResult() {
 function matchResult() {
   const {winner, final_state, rounds} = data.last_match;
   const title = !winner ? "平局" : winner === data.player_id ? "胜利" : "惜败";
-  game.innerHTML = `<section class="panel wide result"><h1>${title}</h1>
+  game.innerHTML = `<section class="panel wide result cg-center-text"><h1>${title}</h1>
     <p>${winner ? "胜者 · " + e(winner) : "本局无人生还"}</p><div class="scroll">
     ${final_state.players.map(p => `<p><b>${e(p.id)}</b>　生命 ${p.hp} / ${p.max_hp}　复活次数 ${p.revive_count}
      　${p.resource_items.map(item => e(item.name) + " × " + item.amount).join("、")}</p>`).join("")}
     ${rounds.map(record => `<details><summary>第 ${record.turn} 回合</summary>${roundDetails(record)}</details>`).join("")}
-    </div><button class="primary" id="rematch">继续</button></section>`;
+    </div><button class="primary cg-center-block" id="rematch">继续</button></section>`;
   $("rematch").onclick = () => send("continue");
 }
 

@@ -47,8 +47,8 @@ h3 { font: bold 20px/1.4 var(--song); margin: 18px 0 9px }
 p { margin: .65em 0 }
 small { font-size: 13px; color: var(--muted) }
 b { color: var(--gold) }
-header, nav, nav button, .brand, #phase, #filters, #filters button, .buttons, .summary, #params, .inline,
-.seats, .item, .choice-filters, .reveal { display: flex; align-items: center }
+header, nav, nav button, .brand, #phase, #filters button, .inline,
+.item, .choice-filters, .reveal { display: flex; align-items: center }
 header {
   height: var(--top); padding: 0 var(--pad); justify-content: space-between;
   background: linear-gradient(180deg,#07151efa,#0e222aeb);
@@ -56,12 +56,12 @@ header {
 }
 .brand { font: bold clamp(21px,2vw,31px) Georgia,serif; color: var(--gold); gap: 11px }
 .brand span {
-  display: grid; place-content: center; width: 1.32em; height: 1.32em;
+  width: 1.32em; height: 1.32em;
   background: #a43120; color: #ffebbf; border-radius: 24% 8% 18% 10%;
   font: 1em/1 var(--brush); border: 3px double #f8b681; transform: rotate(-6deg);
 }
 #phase {
-  position:absolute; left: 50%; transform: translateX(-50%);
+  position:absolute;
   font: bold clamp(16px,1.5vw,23px) var(--song); letter-spacing: .09em; color: var(--gold);
   white-space: nowrap; gap: 15px;
 }
@@ -74,7 +74,7 @@ header {
 nav { gap: clamp(12px,2vw,36px) }
 nav button, #filters button { gap: 6px; white-space: nowrap }
 nav svg, #filters svg { width: 19px; height: 19px; fill: none; stroke: var(--gold); stroke-width: 1.65 }
-main { min-height: calc(100dvh - var(--top)); display: grid; place-items: center }
+main { min-height: calc(100dvh - var(--top)) }
 .table, .battle {
   width: 100%; max-width: 100vw; height: calc(100dvh - var(--top)); min-height: 590px;
   display: grid; grid-template: minmax(0, 1fr) auto var(--dock) / minmax(0, 1fr);
@@ -90,13 +90,13 @@ main { min-height: calc(100dvh - var(--top)); display: grid; place-items: center
 }
 
 /* 中央区域随牌型显示用量、目标与确认按钮。 */
-#move { align-self:center; justify-self:center; width: min(94vw, 980px); text-align:center; min-width:0; max-height:100%; overflow:auto; padding: 7px 0 }
+#move { width: min(94vw, 980px); min-width:0; max-height:100%; overflow:auto; padding: 7px 0 }
 .call, #action { background:linear-gradient(90deg,transparent,#04161edb 16%,#091c25ed 50%,#04161edb 84%,transparent); padding: 13px 6% }
-.call { max-width:610px; margin:auto; text-shadow:0 2px 4px black }
-.call h2 { display:flex; gap:13px; align-items:center; justify-content:center; color:#ffe2a2; font-size:clamp(26px,4.3vh,47px) }
+.call { max-width:610px; text-shadow:0 2px 4px black }
+.call h2 { gap:13px; color:#ffe2a2; font-size:clamp(26px,4.3vh,47px) }
 .call p { font-size:14px; color:#f5e5c8; margin: 5px 0 0; letter-spacing:.15em }
 #action { display:grid; gap: 11px; animation: appear .23s ease-out; padding-inline: 7% }
-.summary, .buttons, #params { justify-content:center; gap: 16px }
+.summary, .buttons { gap: 16px }
 .summary { font-size:14px }
 #detail { color:var(--gold); font: bold 21px var(--song); flex:none; max-width:32%; overflow-wrap:anywhere }
 .summary label,.summary span:not(#hint) { white-space:nowrap }
@@ -106,7 +106,7 @@ main { min-height: calc(100dvh - var(--top)); display: grid; place-items: center
 .inline { gap:3px; white-space:nowrap }
 .inline button, #params .param-input { border:1px solid var(--line); background:#0b181d; color:var(--gold); border-radius:3px; width:28px; height:30px; font:bold 18px/1 Georgia }
 .inline button:first-of-type { margin-left:4px }
-#params .param-input { appearance: textfield; padding:0; width:42px; text-align:center; font-size:16px; color: white }
+#params .param-input { appearance: textfield; padding:0; width:42px; font-size:16px; color: white }
 .param-input::-webkit-inner-spin-button { appearance:none }
 .primary, .plain {
   color:#ffedc4; padding: 6px 23px; min-width:105px; border-radius: 4px;
@@ -126,13 +126,12 @@ footer {
   border-top: 3px double #cdad78; box-shadow:0 -14px 35px #02101688;
 }
 .hand { min-width:0; height:100%; display:grid; grid-template-rows: clamp(39px,5.7vh,58px) minmax(0,1fr) }
-#filters { justify-content:center; justify-self:stretch; border-bottom:1px solid #c4974d55; overflow-x:auto; font: bold 17px var(--song) }
+#filters { justify-self:stretch; border-bottom:1px solid #c4974d55; overflow-x:auto; font: bold 17px var(--song) }
 #filters button { position:relative; height:100%; padding:0 clamp(13px,2vw,44px); flex:none; color:#e2d6b8 }
 #filters [aria-pressed=true] { color:#ffe4aa; background:linear-gradient(transparent,#bf8b443d); box-shadow:inset 0 -2px #f4c675 }
 #filters [aria-pressed=true]::after { content:""; position:absolute; left:calc(50% - 4px); bottom:0; width:8px; height:8px; transform: rotate(45deg); background:#ffda89 }
-#filters #search { padding: 0 5px 0 15px; margin-left: auto; font:14px "Microsoft YaHei",sans-serif }
+#filters #search { padding-inline: 15px; font:14px "Microsoft YaHei",sans-serif }
 #cards {
-  display:flex; align-items:center; justify-content:safe center;
   gap: clamp(3px,.55vw,10px); overflow-x:auto; padding:8px clamp(13px,1.55vw,30px) 13px;
   container-type: inline-size;
 }
@@ -179,11 +178,11 @@ footer {
   box-shadow:0 15px 55px #06121dc4, inset 0 0 34px #05141b;
   background:linear-gradient(155deg,#193642fa,#081822fb 75%);
   width:min(92vw,580px); max-height:calc(93dvh - var(--top)); overflow:auto; overflow-wrap:anywhere;
-  animation:appear .3s ease-out; text-align:center;
+  animation:appear .3s ease-out;
 }
 dialog { max-height:85dvh; text-align:left; width:min(93vw,620px) }
 dialog::backdrop { background:#020d17ab; backdrop-filter:blur(4px) }
-dialog h2 { text-align:center; margin-bottom:22px; padding-inline:18px }
+dialog h2 { margin-bottom:22px; padding-inline:18px }
 .close { position:absolute; top:8px; right:13px; color:var(--gold); font-size:26px; line-height:1 }
 #login { width:min(90vw,465px) }
 #login label { text-align:left; color:var(--gold); display:block; margin:14px 0 }
@@ -191,12 +190,12 @@ dialog h2 { text-align:center; margin-bottom:22px; padding-inline:18px }
 .fields { display:grid; grid-template-columns:1fr 100px; gap:15px }
 #login .fields label { margin-bottom:0 }
 .panel>.primary { margin-top:12px }
-.seats { gap:10px; overflow:auto; justify-content:safe center; margin:24px 0 }
+.seats { gap:10px; overflow:auto; margin:24px 0 }
 .seats div { flex:none; width:90px }
 .seats svg { width:100%; border:2px solid var(--line) }
 .seats b, .seats small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .inventory, .choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px }
-.choice-filters { flex-wrap:wrap; gap:8px; margin:12px auto }
+.choice-filters { flex-wrap:wrap; gap:8px; margin-block:12px }
 .choices { margin-top:12px; overflow:auto; max-height:40vh }
 .choices button { padding:9px; border:1px solid var(--line); border-radius:3px }
 .choices small { display:block }
@@ -211,8 +210,7 @@ dialog h2 { text-align:center; margin-bottom:22px; padding-inline:18px }
 .damage { color:#ff9d85; font-weight:bold }
 summary { color:var(--gold); padding:7px 0 }
 pre { font:14px/1.8 "Microsoft YaHei",sans-serif; white-space:pre-wrap; color:#dde2de }
-.result>.primary { align-self:center }
-#notice { position:fixed; width:max-content; max-width:90vw; left:50%; top:10vh; transform:translateX(-50%); z-index:12; background:#742812; padding:10px 20px; border:1px solid #f9bf90; border-radius:4px; color:#fff4d8; box-shadow:0 4px 25px #0008; pointer-events:none; overflow-wrap:anywhere }
+#notice { position:fixed; width:max-content; max-width:90vw; top:10vh; z-index:12; background:#742812; padding:10px 20px; border:1px solid #f9bf90; border-radius:4px; color:#fff4d8; box-shadow:0 4px 25px #0008; pointer-events:none; overflow-wrap:anywhere }
 @keyframes appear { from { opacity:0; transform:translateY(9px) } to { opacity:1; transform:translateY(0) } }
 
 @media (max-height: 745px), (max-width: 1050px) {
@@ -235,7 +233,6 @@ pre { font:14px/1.8 "Microsoft YaHei",sans-serif; white-space:pre-wrap; color:#d
   #params { gap:5px 14px }
   #action { padding-inline:4%; background:#071b24e8; border-block:1px solid var(--line) }
   #detail { font-size:17px }
-  #filters { justify-content:safe center }
 }
 @media (max-width: 660px) {
   :root { --dock:162px; --pad:10px }
@@ -244,7 +241,8 @@ pre { font:14px/1.8 "Microsoft YaHei",sans-serif; white-space:pre-wrap; color:#d
   #lake { object-fit:cover; object-position:68% 50% }
   .brand { font-size:0 }
   .brand span { font-size:23px }
-  #phase { font-size:15px; left:41% }
+  /* 为右侧三个工具按钮和两侧留白预留对称空间。 */
+  #phase { font-size:15px; max-width:calc(100% - 200px); white-space:normal; text-wrap:balance }
   nav { gap:16px }
   nav button { font-size:0; gap:0; height:36px }
   footer { padding:0; gap:0 }
