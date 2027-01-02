@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 
 from clapgame import (
+    DAMAGE_NORMAL,
     DAMAGE_SELF,
     EventPhase,
     InsufficientResourceError,
@@ -17,6 +18,9 @@ from clapgame import (
     SKILL_TYPE_OTHER,
     UnknownPlayerError,
     UnknownSkillError,
+    Action,
+    Attack,
+    apply_damage_bonus,
 )
 from tests.helpers import make_engine
 
@@ -34,6 +38,31 @@ class BasicSkillsTests(unittest.TestCase):
         self.assertEqual(result.final_damage, {"A": 0, "B": 0})
         self.assertEqual(result.hp_loss, {})
         self.assertEqual(result.deaths, ())
+
+    def test_submit_action_normalizes_aliases_and_charges_each_resource_once(self):
+        engine = make_engine(("A", "B"), {"A": {"knives": 2, "fish": 1}})
+        engine.submit_action(Action("A", "杀", params={"刀": 2, "knives": 2, "鱼": 1}))
+        engine.submit("B", "充电")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.actions["A"].params, {"knives": 2, "fish": 1})
+        self.assertEqual(result.actions["B"].params, {})
+        self.assertFalse(hasattr(result.actions["B"], "amount"))
+        self.assertEqual(engine.resource_summary("A"), [])
+        self.assertEqual(result.final_segments["B"], (3,))
+
+    def test_invalid_params_can_be_corrected_before_submission(self):
+        engine = make_engine(("A", "B"), {"A": {"electricity": 2}})
+        for params in ({}, {"电": 2, "n": 1}, {"电": True}, {"电": -1}, {"电": 1.5}):
+            with self.subTest(params=params), self.assertRaises(InvalidActionError):
+                engine.submit("A", "放电", params=params)
+        self.assertEqual(engine.pending_actions, {})
+        engine.submit("A", "放电", params={"电": 2})
+        engine.submit("B", "防御")
+        result = engine.resolve_turn()
+        self.assertEqual(result.actions["A"].params, {"electricity": 2})
+        self.assertEqual(engine.players["A"].electricity, 0)
+        self.assertEqual(result.final_damage["B"], 0)
 
     def test_resource_summary_uses_chinese_names_and_hides_zero(self):
         engine = make_engine(
@@ -57,7 +86,7 @@ class BasicSkillsTests(unittest.TestCase):
     def test_kill_consumes_knives_and_deals_damage(self):
         engine = make_engine(("A", "B"), {"A": {"knives": 2}})
 
-        engine.submit("A", "杀", targets=["B"], amount=2)
+        engine.submit("A", "杀", targets=["B"], params={"knives": 2})
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
 
@@ -70,7 +99,7 @@ class BasicSkillsTests(unittest.TestCase):
     def test_kill_defaults_to_all_other_alive_players(self):
         engine = make_engine(("A", "B", "C"), {"A": {"knives": 1}})
 
-        engine.submit("A", "杀", amount=1)
+        engine.submit("A", "杀", params={"knives": 1})
         engine.submit("B", "买刀")
         engine.submit("C", "买刀")
         result = engine.resolve_turn()
@@ -84,24 +113,24 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"))
 
         with self.assertRaises(InsufficientResourceError):
-            engine.submit("A", "杀", targets=["B"], amount=1)
+            engine.submit("A", "杀", targets=["B"], params={"knives": 1})
 
-    def test_kill_requires_positive_amount(self):
+    def test_kill_requires_at_least_one_resource(self):
         engine = make_engine(("A", "B"), {"A": {"knives": 1}})
 
         with self.assertRaises(InvalidActionError):
-            engine.submit("A", "杀", targets=["B"], amount=0)
+            engine.submit("A", "杀", targets=["B"], params={"knives": 0})
 
     def test_kill_rejects_self_target(self):
         engine = make_engine(("A", "B"), {"A": {"knives": 1}})
 
         with self.assertRaises(InvalidTargetError):
-            engine.submit("A", "杀", targets=["A"], amount=1)
+            engine.submit("A", "杀", targets=["A"], params={"knives": 1})
 
     def test_discharge_consumes_electricity_and_deals_damage(self):
         engine = make_engine(("A", "B"), {"A": {"electricity": 2}})
 
-        engine.submit("A", "放电", targets=["B"], amount=2)
+        engine.submit("A", "放电", targets=["B"], params={"electricity": 2})
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
 
@@ -114,7 +143,7 @@ class BasicSkillsTests(unittest.TestCase):
     def test_discharge_defaults_to_all_other_alive_players(self):
         engine = make_engine(("A", "B", "C"), {"A": {"electricity": 1}})
 
-        engine.submit("A", "放电", amount=1)
+        engine.submit("A", "放电", params={"electricity": 1})
         engine.submit("B", "买刀")
         engine.submit("C", "买刀")
         result = engine.resolve_turn()
@@ -128,24 +157,24 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"))
 
         with self.assertRaises(InsufficientResourceError):
-            engine.submit("A", "放电", targets=["B"], amount=1)
+            engine.submit("A", "放电", targets=["B"], params={"electricity": 1})
 
-    def test_discharge_requires_positive_amount(self):
+    def test_discharge_requires_positive_electricity(self):
         engine = make_engine(("A", "B"), {"A": {"electricity": 1}})
 
         with self.assertRaises(InvalidActionError):
-            engine.submit("A", "放电", targets=["B"], amount=0)
+            engine.submit("A", "放电", targets=["B"], params={"electricity": 0})
 
     def test_discharge_rejects_self_target(self):
         engine = make_engine(("A", "B"), {"A": {"electricity": 1}})
 
         with self.assertRaises(InvalidTargetError):
-            engine.submit("A", "放电", targets=["A"], amount=1)
+            engine.submit("A", "放电", targets=["A"], params={"electricity": 1})
 
-    def test_discharge_hits_charging_targets_for_extra_electricity(self):
+    def test_charging_targets_absorb_discharge_without_being_hit(self):
         engine = make_engine(("A", "B", "C"), {"A": {"electricity": 3}})
 
-        engine.submit("A", "放电", targets=["B", "C"], amount=3)
+        engine.submit("A", "放电", targets=["B", "C"], params={"electricity": 3})
         engine.submit("B", "充电")
         engine.submit("C", "充电")
         result = engine.resolve_turn()
@@ -158,23 +187,35 @@ class BasicSkillsTests(unittest.TestCase):
         self.assertTrue(engine.players["C"].alive)
         self.assertEqual(result.deaths, ())
         self.assertEqual(result.packets, ())
+        self.assertEqual(result.attack_hits, ())
+        self.assertEqual(result.attacks[0].targets, ("B", "C"))
         self.assertTrue(any("放电吸收" in log for log in result.logs))
         self.assertTrue(any("放电充能" in log for log in result.logs))
+        self.assertFalse(any("被放电命中" in log for log in result.logs))
+
+    def test_discharge_hit_is_recorded_per_target_after_absorption(self):
+        engine = make_engine(tuple("ABC"), {"A": {"electricity": 2}}, max_hp=2)
+        engine.submit("A", "放电", targets=["B", "C"], params={"electricity": 2})
+        engine.submit("B", "充电")
+        engine.submit("C", "买刀")
+        result = engine.resolve_turn()
+
+        self.assertEqual(result.attacks[0].targets, ("B", "C"))
+        self.assertEqual(
+            [(hit.source, hit.target, hit.skill_id) for hit in result.attack_hits],
+            [("A", "C", "discharge")],
+        )
+        self.assertEqual(engine.players["B"].electricity, 3)
+        self.assertEqual(result.final_damage, {"A": 0, "B": 0, "C": 2})
 
     def test_discharge_extra_electricity_uses_modified_damage(self):
         engine = make_engine(("A", "B", "C"), {"A": {"electricity": 3}})
 
         def boost_damage(ctx):
-            boosted = []
-            for packet in ctx.packets:
-                segments = list(packet.segments)
-                if segments:
-                    segments[0] += 1
-                boosted.append(replace(packet, segments=tuple(segments)))
-            ctx.packets = boosted
+            apply_damage_bonus(ctx, 1)
 
         engine.on(EventPhase.DAMAGE_MODIFIED, boost_damage)
-        engine.submit("A", "放电", targets=["B", "C"], amount=3)
+        engine.submit("A", "放电", targets=["B", "C"], params={"electricity": 3})
         engine.submit("B", "充电")
         engine.submit("C", "充电")
         result = engine.resolve_turn()
@@ -193,19 +234,51 @@ class BasicSkillsTests(unittest.TestCase):
             {"A": {"electricity": 3}, "C": {"knives": 2}},
         )
 
-        engine.submit("A", "放电", targets=["B"], amount=3)
+        engine.submit("A", "放电", targets=["B"], params={"electricity": 3})
         engine.submit("B", "充电")
-        engine.submit("C", "杀", targets=["B"], amount=2)
+        engine.submit("C", "杀", targets=["B"], params={"knives": 2})
         result = engine.resolve_turn()
 
         self.assertEqual(result.final_damage["B"], 2)
         self.assertFalse(engine.players["B"].alive)
         self.assertEqual(engine.players["B"].electricity, 4)
 
+    def test_discharge_absorption_happens_before_merge(self):
+        engine = make_engine(
+            ("A", "B", "C"),
+            {"A": {"electricity": 3}},
+            max_hp=2,
+        )
+
+        def add_b_attack(ctx):
+            ctx.attacks.append(
+                Attack(
+                    source="B",
+                    targets=("C",),
+                    segments=(1,),
+                    skill_id="b_attack",
+                    damage_type=DAMAGE_NORMAL,
+                    declared_targets=("C",),
+                )
+            )
+
+        engine.on(EventPhase.ATTACKS_MODIFIED, add_b_attack)
+        engine.submit("A", "放电", targets=["B"], params={"electricity": 3})
+        engine.submit("B", "充电")
+        engine.submit("C", "买刀")
+        result = engine.resolve_turn()
+
+        # 放电在合并前被整份吸收：不参与攻击对攻击、不消耗 B 的防守段，
+        # B 的额外电量按完整的 3 点计算，B 的攻击仍能命中 C。
+        self.assertEqual(result.final_damage.get("B", 0), 0)
+        self.assertEqual(engine.players["B"].electricity, 4)
+        self.assertEqual(result.final_damage.get("C", 0), 1)
+        self.assertTrue(engine.players["B"].alive)
+
     def test_discharge_on_non_charging_target_gives_no_electricity(self):
         engine = make_engine(("A", "B"), {"A": {"electricity": 2}})
 
-        engine.submit("A", "放电", targets=["B"], amount=2)
+        engine.submit("A", "放电", targets=["B"], params={"electricity": 2})
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
 
@@ -218,7 +291,7 @@ class BasicSkillsTests(unittest.TestCase):
             {"A": {"electricity": 1}, "B": {"electricity": 1}},
         )
 
-        engine.submit("A", "放电", targets=["B"], amount=1)
+        engine.submit("A", "放电", targets=["B"], params={"electricity": 1})
         engine.submit("B", "反转")
         engine.submit("C", "充电")
         result = engine.resolve_turn()
@@ -233,7 +306,7 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"), {"B": {"knives": 2}})
 
         engine.submit("A", "拜佛")
-        engine.submit("B", "杀", targets=["A"], amount=2)
+        engine.submit("B", "杀", targets=["A"], params={"knives": 2})
         result = engine.resolve_turn()
 
         self.assertEqual(result.actions["A"].skill_id, "worship")
@@ -256,6 +329,50 @@ class BasicSkillsTests(unittest.TestCase):
         self.assertFalse(engine.players["B"].alive)
         self.assertEqual(engine.players["B"].get_resource("wormhole"), 1)
         self.assertTrue(any("无条件防御" in log for log in result.logs))
+
+    def test_unconditional_defense_cancels_only_blocked_original_attack(self):
+        engine = make_engine(
+            ("A", "B", "C"),
+            {"A": {"black_hole": 1}, "C": {"knives": 2}},
+        )
+
+        engine.submit("A", "黑洞", targets=["B"])
+        engine.submit("B", "拜佛")
+        engine.submit("C", "杀", targets=["B"], params={"knives": 2})
+        result = engine.resolve_turn()
+
+        # 黑洞在合并前被整份取消，不并入 C 的“杀”；拜佛的 1 点防御只抵扣“杀”。
+        b_packets = [packet for packet in result.packets if packet.target == "B"]
+        self.assertEqual(len(b_packets), 1)
+        self.assertEqual(b_packets[0].skill_id, "kill")
+        self.assertEqual(b_packets[0].segments, (2,))
+        self.assertEqual(result.final_segments["B"], (1,))
+        self.assertEqual(result.final_damage["B"], 1)
+        self.assertEqual(engine.players["A"].get_resource("quasar"), 1)
+
+    def test_unconditional_defense_cancels_before_merge_but_attacks_still_defend(self):
+        engine = make_engine(
+            ("A", "B", "C"),
+            {
+                "A": {"black_hole": 1},
+                "B": {"black_hole": 1},
+                "C": {"knives": 3},
+            },
+            max_hp=2,
+        )
+
+        engine.submit("A", "黑洞", targets=["B"])
+        engine.submit("B", "黑洞", targets=["A"])
+        engine.submit("C", "杀", targets=["B"], params={"knives": 3})
+        result = engine.resolve_turn()
+
+        # A 的黑洞被 B 的无条件防御在合并前整份取消，不再与 C 的 3 点攻击
+        # 合并；B 自己的黑洞攻击仍计入其防守序列（2 点），只抵消 C 的部分攻击：
+        # 3 - 2 = 1，B 生命值 2 → 1 存活。
+        self.assertEqual(result.final_segments["B"], (1,))
+        self.assertEqual(result.final_damage["B"], 1)
+        self.assertEqual(result.hp_loss["B"], 1)
+        self.assertTrue(engine.players["B"].alive)
 
     def test_wormhole_blocks_all_black_holes_and_gains_black_hole(self):
         engine = make_engine(
@@ -381,6 +498,21 @@ class BasicSkillsTests(unittest.TestCase):
         self.assertEqual(result.packets, ())
         self.assertTrue(any("无条件防御" in log for log in result.logs))
 
+    def test_quasar_blocks_all_black_holes_before_attack_cancellation(self):
+        engine = make_engine(
+            ("A", "B", "C"),
+            {"A": {"quasar": 1}, "B": {"black_hole": 1}, "C": {"black_hole": 1}},
+        )
+
+        engine.submit("A", "类星体")
+        engine.submit("B", "黑洞", targets=["A"])
+        engine.submit("C", "黑洞", targets=["A"])
+        result = engine.resolve_turn()
+
+        # 两次黑洞合计 4 点，单看最终伤害无法区分无条件防御和攻击抵消。
+        self.assertEqual(result.attack_hits, ())
+        self.assertEqual(result.final_damage, {"A": 0, "B": 0, "C": 0})
+
     def test_quasar_defaults_to_all_others_and_deals_four(self):
         engine = make_engine(("A", "B", "C"), {"A": {"quasar": 1}})
 
@@ -410,8 +542,14 @@ class BasicSkillsTests(unittest.TestCase):
         expected = {
             "买刀": SKILL_TYPE_BASIC_RESOURCE,
             "买鱼": SKILL_TYPE_BASIC_RESOURCE,
+            "买水": SKILL_TYPE_BASIC_RESOURCE,
+            "买飞刃": SKILL_TYPE_BASIC_RESOURCE,
             "充电": SKILL_TYPE_BASIC_RESOURCE,
             "杀": SKILL_TYPE_DAMAGE,
+            "喷水": SKILL_TYPE_DAMAGE,
+            "切割": SKILL_TYPE_DAMAGE,
+            "布置": SKILL_TYPE_OTHER,
+            "弹反": SKILL_TYPE_OTHER,
             "冰冻": SKILL_TYPE_OTHER,
             "烤鱼": SKILL_TYPE_OTHER,
             "吃鱼": SKILL_TYPE_OTHER,
@@ -450,7 +588,7 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"), {"A": {"knives": 1}})
 
         action = engine.submit(
-            "A", "杀", targets=["B"], amount=1, use_self_damage=True
+            "A", "杀", targets=["B"], params={"knives": 1}, use_self_damage=True
         )
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
@@ -473,7 +611,7 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"), {"A": {"electricity": 2}})
 
         engine.submit(
-            "A", "放电", targets=["B"], amount=2, use_self_damage=True
+            "A", "放电", targets=["B"], params={"electricity": 2}, use_self_damage=True
         )
         engine.submit("B", "充电")
         result = engine.resolve_turn()
@@ -513,8 +651,8 @@ class BasicSkillsTests(unittest.TestCase):
             {"A": {"knives": 2}, "B": {"electricity": 1}},
         )
 
-        engine.submit("A", "杀", targets=["B"], amount=2)
-        engine.submit("B", "防御", amount=1)
+        engine.submit("A", "杀", targets=["B"], params={"knives": 2})
+        engine.submit("B", "防御", params={"electricity": 1})
         result = engine.resolve_turn()
 
         self.assertEqual(engine.players["B"].electricity, 0)
@@ -524,8 +662,8 @@ class BasicSkillsTests(unittest.TestCase):
     def test_defend_with_zero_electricity_still_gives_two_defense(self):
         engine = make_engine(("A", "B"), {"A": {"knives": 1}})
 
-        engine.submit("A", "杀", targets=["B"], amount=1)
-        engine.submit("B", "防御", amount=0)
+        engine.submit("A", "杀", targets=["B"], params={"knives": 1})
+        engine.submit("B", "防御", params={"electricity": 0})
         result = engine.resolve_turn()
 
         self.assertEqual(result.final_damage["B"], 0)
@@ -535,7 +673,7 @@ class BasicSkillsTests(unittest.TestCase):
         engine = make_engine(("A", "B"))
 
         with self.assertRaises(InsufficientResourceError):
-            engine.submit("B", "防御", amount=1)
+            engine.submit("B", "防御", params={"electricity": 1})
 
     def test_reverse_reflects_single_target_attack(self):
         engine = make_engine(
@@ -543,7 +681,7 @@ class BasicSkillsTests(unittest.TestCase):
             {"A": {"knives": 1}, "B": {"electricity": 1}},
         )
 
-        engine.submit("A", "杀", targets=["B"], amount=1)
+        engine.submit("A", "杀", targets=["B"], params={"knives": 1})
         engine.submit("B", "反转")
         engine.submit("C", "充电")
         result = engine.resolve_turn()
@@ -598,6 +736,18 @@ class BasicSkillsTests(unittest.TestCase):
             ("黑洞", "black_hole"),
             ("quasar", "quasar"),
             ("类星体", "quasar"),
+            ("buy_water", "buy_water"),
+            ("买水", "buy_water"),
+            ("buy_blade", "buy_blade"),
+            ("买飞刃", "buy_blade"),
+            ("deploy", "deploy"),
+            ("布置", "deploy"),
+            ("cut", "cut"),
+            ("切割", "cut"),
+            ("spray", "spray"),
+            ("喷水", "spray"),
+            ("parry", "parry"),
+            ("弹反", "parry"),
         ]
 
         for key, canonical in pairs:

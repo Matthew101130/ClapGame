@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import asdict
+from typing import Any, Mapping, Sequence
 
 from ..core.engine import GameEngine
-from ..core.models import SKILL_TYPE_DAMAGE, SKILL_TYPE_OTHER, Action
+from ..core.models import SKILL_TYPE_DAMAGE, SKILL_TYPE_OTHER, Action, DamageSegment
 from ..core.registry import Skill
 
 
@@ -24,10 +25,12 @@ def serialize_skill(skill: Skill) -> dict[str, Any]:
         "skill_type": metadata.skill_type or SKILL_TYPE_OTHER,
         "supports_self_damage": metadata.skill_type == SKILL_TYPE_DAMAGE,
         "usable_when_dead": metadata.usable_when_dead,
+        "action_usable": getattr(skill, "action_usable", True),
         "cost": {
             "fixed": dict(cost.fixed),
-            "amount_resource": cost.amount_resource,
-            "amount_minimum": cost.amount_minimum,
+            "param_specs": {
+                key: asdict(spec) for key, spec in cost.param_specs.items()
+            },
             "param_costs": dict(cost.param_costs),
             "param_aliases": dict(cost.param_aliases),
         },
@@ -41,18 +44,26 @@ def serialize_skill(skill: Skill) -> dict[str, Any]:
     }
 
 
+def parse_action_params(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """检查出招参数的 JSON 结构，避免旧客户端的资源用量被静默丢弃。"""
+
+    if "amount" in payload:
+        raise ValueError("出招已移除 amount，请在 params 中按技能参数名填写")
+    params = payload.get("params")
+    if params is None:
+        return {}
+    if not isinstance(params, dict) or not all(isinstance(key, str) for key in params):
+        raise ValueError("params 必须是键为字符串的对象")
+    return params
+
+
 def serialize_action(engine: GameEngine, action: Action) -> dict[str, Any]:
     """把一次出招序列化；包含技能中文名与“使用自伤”选项。"""
 
-    try:
-        name = engine.registry.resolve(action.skill_id).metadata.name
-    except Exception:  # pragma: no cover - 防御性兜底
-        name = action.skill_id
     return {
         "skill_id": action.skill_id,
-        "name": name,
+        "name": engine.registry.display_name(action.skill_id),
         "targets": list(action.targets),
-        "amount": action.amount,
         "params": dict(action.params),
         "use_self_damage": action.use_self_damage,
         "self_damage": action.use_self_damage,
@@ -77,6 +88,7 @@ def serialize_state(engine: GameEngine) -> dict[str, Any]:
     """序列化当前游戏状态（供 game_start 与每回合结算广播使用）。"""
 
     players: list[dict[str, Any]] = []
+    manager = getattr(engine, "buff_manager", None)
     for player in engine.players.values():
         players.append(
             {
@@ -90,9 +102,14 @@ def serialize_state(engine: GameEngine) -> dict[str, Any]:
                     {"name": name, "amount": amount}
                     for name, amount in engine.resource_summary(player.player_id)
                 ],
+                "buff": (
+                    manager.player_view(player.player_id)
+                    if manager is not None
+                    else None
+                ),
             }
         )
-    return {
+    state = {
         "turn": engine.turn,
         "time_state": "special" if engine.turn == 0 else "action",
         "is_special_time_state": engine.turn == 0,
@@ -105,6 +122,28 @@ def serialize_state(engine: GameEngine) -> dict[str, Any]:
         "winner": engine.winner,
         "game_over": engine.game_over,
     }
+    if manager is not None:
+        state["buff"] = manager.view()
+    return state
+
+
+def _segment_details(segments: Sequence[int]) -> list[dict[str, Any]]:
+    """按数值数组的顺序提供各段份额。旧插件直接写入的整数没有可追溯的来源。"""
+
+    details = []
+    for segment in segments:
+        detail: dict[str, Any] = {"amount": int(segment)}
+        if isinstance(segment, DamageSegment):
+            detail.update(
+                source=segment.source,
+                sources=list(segment.sources),
+                original_source=segment.original_source,
+                damage_type=segment.damage_type,
+                pierce=segment.pierce,
+                contributions=[asdict(item) for item in segment.contributions],
+            )
+        details.append(detail)
+    return details
 
 
 def serialize_result(engine: GameEngine, result: Any) -> dict[str, Any]:
@@ -116,22 +155,41 @@ def serialize_result(engine: GameEngine, result: Any) -> dict[str, Any]:
             pid: serialize_action(engine, action)
             for pid, action in result.actions.items()
         },
+        "attacks": [
+            {"source": attack.source, "targets": list(attack.targets),
+             "skill_id": attack.skill_id, "segments": list(attack.segments),
+             "damage_type": attack.damage_type}
+            for attack in result.attacks
+        ],
+        "attack_hits": [
+            {"source": hit.source, "target": hit.target, "skill_id": hit.skill_id,
+             "attack_index": hit.attack_index, "amount": hit.amount}
+            for hit in result.attack_hits
+        ],
+        "hp_before_damage": dict(result.hp_before_damage),
+        "ui_events": list(result.ui_events),
         "packets": [
             {
                 "source": packet.source,
                 "target": packet.target,
                 "segments": list(packet.segments),
+                "segment_details": _segment_details(packet.segments),
                 "amount": packet.amount,
                 "skill_id": packet.skill_id,
                 "damage_type": packet.damage_type,
                 "origin": packet.origin,
                 "reversible": packet.reversible,
+                "pierce": packet.pierce,
             }
             for packet in result.packets
         ],
         "final_damage": dict(result.final_damage),
         "final_segments": {
             pid: list(segments)
+            for pid, segments in getattr(result, "final_segments", {}).items()
+        },
+        "final_segment_details": {
+            pid: _segment_details(segments)
             for pid, segments in getattr(result, "final_segments", {}).items()
         },
         "hp_loss": dict(result.hp_loss),

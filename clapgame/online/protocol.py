@@ -16,6 +16,8 @@ MSG_HELLO = "hello"
 MSG_READY = "ready"
 MSG_ACTION = "action"
 MSG_PING = "ping"
+MSG_BUFF_CHOOSE = "buff_choose"
+MSG_BUFF_ANSWER = "buff_answer"
 
 # 服务端 -> 客户端
 MSG_WELCOME = "welcome"
@@ -34,6 +36,9 @@ MSG_GAME_ABORTED = "game_aborted"
 MSG_ERROR = "error"
 MSG_PONG = "pong"
 MSG_SERVER_SHUTDOWN = "server_shutdown"
+MSG_BUFF_UPDATE = "buff_update"
+MSG_BUFF_QUESTION = "buff_question"
+MSG_BUFF_QUESTION_RESULT = "buff_question_result"
 
 
 class ProtocolError(Exception):

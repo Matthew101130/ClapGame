@@ -1,0 +1,124 @@
+/* 牌桌控件使用自身尺寸，随可用空间和席位数量一起缩放。 */
+.cg-board {
+  position: relative; isolation: isolate; width: 100%; height: 100%; margin: auto;
+  --unit: 100px; --paper: #ffedc6; --bronze: #d6b473; --serif-ui: STSong, SimSun, serif;
+  font: clamp(11px, calc(var(--unit) * .112), 16px)/1.35 "Microsoft YaHei", sans-serif;
+  background: radial-gradient(ellipse closest-side, #11242dc2, #1c434555 82%, transparent);
+}
+.cg-board::before {
+  content: ""; position: absolute; inset: 10% 9%; border-radius: 50%; pointer-events: none;
+  border: 1px solid #ecd29a58; outline: 1px solid #edcb902b; outline-offset: 6px;
+  box-shadow: 0 0 28px #ffe4ae13, inset 0 0 40px #0424314d;
+}
+.cg-seat, .cg-card { position: absolute; translate: -50% -50%; text-align: center; box-sizing: border-box }
+.cg-seat {
+  width: var(--unit); height: calc(var(--unit) * 1.18); color: var(--paper);
+  padding: 3px; border: 1px solid var(--bronze); border-radius: 9% 9% 6% 6%; background: #132732;
+  box-shadow: 0 0 0 2px #0c1b26, 0 6px 18px #04111d99; transition: box-shadow .2s;
+}
+.cg-seat.cg-mine { border-color: #ffdb85; box-shadow: 0 0 0 2px #422b19, 0 0 0 3px #ffde8d, 0 0 23px #f2b76759 }
+.cg-seat .cg-hero {
+  position: relative; display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden;
+  background: #122533; padding: 0; border: 1px solid #b8955e; color: inherit; font: inherit;
+}
+.cg-hero > svg { display: block; width: 100%; height: 100%; object-fit: cover }
+.cg-hero::after {
+  content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 10px #43261d82;
+  background: linear-gradient(transparent 40%, #08161cde 74%, #08161c 96%);
+}
+.fallen .cg-hero > svg { filter: grayscale(1) brightness(.5) }
+.fallen .cg-name { color: #d3cdc0 }
+.cg-hero > span, .cg-info, .cg-seat .order, .cg-impact { position: absolute; z-index: 1; text-shadow: 0 1px 3px #060f17 }
+.cg-number, .cg-seat .cg-info, .cg-seat .order { color: #ffedbd; font: bold 1em var(--serif-ui); place-items: center }
+.cg-number {
+  display: grid; top: 0; left: 4%; width: 23%; height: 26%; padding-bottom: 6%; background: linear-gradient(#b3472c,#762013);
+  clip-path: polygon(0 0,100% 0,100% 100%,50% 79%,0 100%);
+}
+.cg-mine .cg-number { background: #126259 }
+.cg-seat .cg-info {
+  display: grid; top: 7%; right: 7%; width: 1.65em; height: 1.65em; padding: 0;
+  border-radius: 50%; border: 1px solid var(--bronze); background: #0e1c21de;
+}
+.cg-name {
+  bottom: 21%; left: 3%; width: 94%; color: var(--paper); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font: bold clamp(12px, calc(var(--unit) * .145), 24px)/1.12 var(--serif-ui);
+}
+.cg-role, .cg-revive { top: 23%; left: 3%; background: #0d1d29cc; font-size: .93em; max-width: 88%; overflow: hidden; white-space: nowrap }
+.cg-role { padding: 0 2px; writing-mode: vertical-rl; max-height: 42%; text-overflow: ellipsis }
+.cg-revive { right: 3%; left: auto; color: #ffe498; padding-inline: 3px; top: 36% }
+.cg-health {
+  position: relative; display: grid; isolation: isolate; place-items: center; overflow: hidden; box-sizing: border-box;
+  color: white; background: #260f13; border: 1px solid #e9c58c; border-radius: 4px;
+  font: bold 13px/1 Arial,sans-serif; font-variant-numeric: tabular-nums; height: 19px; text-shadow: 0 1px 2px black;
+}
+.cg-hero .cg-health { bottom: 2%; left: 4%; width: 92%; height: 16%; font-size: clamp(10px, calc(var(--unit) * .112), 17px) }
+.cg-health::before, .cg-health::after {
+  content: ""; position: absolute; z-index: -1; inset: 0; transform-origin: left; transform: scaleX(var(--hp));
+  background: #ffb87c; transition: transform .45s .28s ease-out;
+}
+.cg-health::after { background: linear-gradient(#ea6446,#af2d2d 70%,#851e20); transition: transform .42s ease-out }
+.cg-seat.pickable { box-shadow: 0 0 0 2px #f6c45c,0 0 20px #ffbe63b3 }
+.cg-seat.picked { box-shadow: 0 0 0 3px #bc3418,0 0 0 5px #ffdd99,0 0 24px #ffb145 }
+.cg-seat .order { display: none; right: -8%; bottom: 20%; width: 1.7em; height: 1.7em; font-size: 1.3em; border-radius: 50%; background: #a82b16; border: 3px double #ffdb85; pointer-events: none }
+.cg-seat.picked .order { display: grid }
+.cg-card {
+  width: calc(var(--unit) * 1.14); min-height: calc(var(--unit) * .75); max-height: calc(var(--unit) * .84); overflow: auto;
+  color: #392413; padding: 3px; border: 3px double #935d2c; border-radius: 6px; display: flex; flex-direction: column;
+  align-items: stretch; justify-content: safe center; gap: .2em; line-height: 1.17; overflow-wrap: anywhere;
+  background: radial-gradient(ellipse at 52% 36%,#fff6db,#f0d5a0); box-shadow: 0 2px 9px #030f18bb, inset 0 0 12px #b28e5a77;
+  animation: cg-show .44s ease-out backwards;
+}
+.cg-card strong { color: #233d61; display: flex; gap: .24em; align-items: center; justify-content: center; font: bold 1.32em/1.1 KaiTi, var(--serif-ui) }
+.cg-card.ruby strong { color: #9a281c }
+.cg-card.jade strong { color: #0c6050 }
+.cg-card .mark { flex: none; width: 1.25em; height: 1.25em }
+.cg-cost { display: flex; flex-wrap: wrap; justify-content: center; gap: 1px .5em; font-weight: bold }
+.cg-target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; color: #663c21; font-size: .96em }
+.cg-card > * { flex-shrink: 0 }
+.cg-card:is(:hover, :focus-visible) { z-index: 4; max-height: none; overflow: visible }
+.cg-card:is(:hover, :focus-visible) .cg-target { white-space: normal }
+.cg-impact:not(:empty) {
+  position: absolute; left: 50%; top: 38%; translate: -50% -50%; z-index: 3; padding: .26em .48em;
+  font: bold 1.18em/1.15 var(--serif-ui); color: #fff1cf; background: #8a2119f2; border: 1px solid #ecaa76;
+  width: max-content; max-width: 118%; overflow-wrap: anywhere; border-radius: 4px; box-shadow: 0 2px 10px #120605aa;
+  animation: cg-pop .38s ease-out;
+}
+.cg-seat:is([data-effect="safe"],[data-effect="reflect"],[data-effect="skill"]) .cg-impact { background: #09534d; border-color: #7be7cc }
+.cg-strikes { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible }
+.cg-strikes .attack { color: #ffad75 }
+.cg-strikes .reflect { color: #aeeaff }
+.cg-strikes .skill { color: #87f8c9 }
+.cg-strikes marker path { fill: currentColor; animation: cg-point .16s .34s backwards }
+.cg-strikes > path {
+  fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; stroke-dasharray: 1;
+  filter: drop-shadow(0 1px 2px #461a0b) drop-shadow(0 0 6px currentColor); animation: cg-fly 1.06s ease-out both;
+}
+.cg-cast { box-shadow: 0 0 0 2px #ffcd75,0 0 32px #ffb447 }
+.cg-seat[data-effect="hit"] .cg-hero { animation: cg-hit .36s ease-out }
+@keyframes cg-show { from { opacity: 0; transform: perspective(400px) rotateY(82deg) scale(.72) } }
+@keyframes cg-point { from { opacity: 0 } }
+@keyframes cg-fly { 0% { stroke-dashoffset: 1 } 42%,78% { stroke-dashoffset: 0; opacity: 1 } 100% { opacity: 0 } }
+@keyframes cg-pop { from { opacity: 0; transform: scale(1.55) } }
+@keyframes cg-hit { 15%,55% { transform: translateX(6%); filter: brightness(1.8) } 35%,75% { transform: translateX(-5%) } }
+
+.cg-question, .cg-question-actions { display: flex; flex-wrap: wrap; gap: 5px 10px; justify-content: center; align-items: center }
+.cg-question form { display: contents }
+.cg-question-actions { flex-basis: 100% }
+.cg-question {
+  font: 14px/1.5 "Microsoft YaHei",sans-serif; padding: 6px 9px; margin: 0 auto; color: #ffe5b2;
+  background: linear-gradient(90deg,transparent,#102833f2 12% 88%,transparent); overflow-wrap: anywhere;
+}
+.cg-question time { color: #ffbe73; font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap }
+.cg-question form button, .cg-question form select {
+  font: inherit; padding: 3px 9px; color: #ffe5b2; background: #102833; border: 1px solid #ac915f;
+  border-radius: 4px; margin: 0; max-width: min(40vw, 200px); cursor: pointer;
+}
+.cg-question form button[type=submit] { background: #963b29; color: #fff7e8 }
+#cg-notice {
+  position: fixed; z-index: 80; inset: 10% auto auto 50%; transform: translateX(-50%); pointer-events: none;
+  white-space: pre-line; color: #ffedc1; background: #0c222bec; border: 1px solid #c5a367; padding: .55em 1.3em;
+  font-size: 15px; border-radius: 4px; box-shadow: 0 4px 18px #020c17a8; max-width: 90vw; overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cg-board *, .cg-health::before, .cg-health::after { animation: none !important; transition: none !important }
+}

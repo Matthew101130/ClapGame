@@ -51,7 +51,12 @@ def write_app_config() -> Path:
 
 def run(command: list[str]) -> None:
     print("+", " ".join(str(part) for part in command), flush=True)
-    subprocess.check_call(command, cwd=str(PROJECT_ROOT))
+    env = os.environ.copy()
+    # 直接调用 Conda 解释器时环境可能未激活。让 PyInstaller 找到该环境的 Tk 及其依赖。
+    dll_dir = Path(sys.prefix) / "Library" / "bin"
+    if dll_dir.is_dir():
+        env["PATH"] = str(dll_dir) + os.pathsep + env.get("PATH", "")
+    subprocess.check_call(command, cwd=str(PROJECT_ROOT), env=env)
 
 
 def ensure_pyinstaller() -> None:

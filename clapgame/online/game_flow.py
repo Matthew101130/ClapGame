@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 from ..core.engine import GameEngine
+from ..core.models import TurnResult
 from ..skills.basic import install_builtin_skills
 from .serialize import serialize_result, serialize_skill, serialize_state
 
@@ -69,6 +70,7 @@ class GameFlow:
         self.game: GameEngine | None = None
         self.plugin_info: list[dict[str, Any]] = []
         self.match_number = 0
+        self.buff_question_provider = None
 
     # ------------------------------------------------------------------
     # 阶段控制
@@ -94,6 +96,9 @@ class GameFlow:
         if self.phase != self.PHASE_READY or self.game is None:
             raise GameFlowError("INVALID_STATE", "当前阶段不能开始游戏")
         self.phase = self.PHASE_PLAYING
+        manager = getattr(self.game, "buff_manager", None)
+        if manager is not None and manager.has_buffs():
+            manager.start_selection(list(self.player_ids))
         logger.info(
             "第 %d 局开始：第 0 回合（特殊时间状态），出招将从第 1 回合开始",
             self.match_number,
@@ -107,6 +112,25 @@ class GameFlow:
             raise GameFlowError("INVALID_STATE", "当前没有进行中的对局")
         self.game.begin_first_turn()
         logger.info("第 %d 局：第 1 回合开始", self.match_number)
+        return self.state_with_plugins()
+
+    def buff_selection_active(self) -> bool:
+        if self.game is None:
+            return False
+        manager = getattr(self.game, "buff_manager", None)
+        return bool(manager is not None and manager.selection_active)
+
+    def choose_buff(self, player_id: str, buff_id: str) -> dict[str, Any]:
+        if self.phase != self.PHASE_PLAYING or self.game is None:
+            raise GameFlowError("INVALID_STATE", "当前不在 buff 选择阶段")
+        manager = getattr(self.game, "buff_manager", None)
+        if manager is None:
+            raise GameFlowError("INVALID_ACTION", "本局未启用 buff 插件")
+        try:
+            manager.choose(player_id, buff_id)
+        except Exception as exc:
+            raise GameFlowError("INVALID_ACTION", str(exc)) from exc
+        logger.info("玩家 %s 选择 buff：%s", player_id, manager.get_buff(buff_id).character)
         return self.state_with_plugins()
 
     def mark_ready(self, player_id: str) -> bool:
@@ -123,7 +147,7 @@ class GameFlow:
         return already
 
     def all_ready(self) -> bool:
-        return bool(self.player_ids) and all(
+        return len(self.player_ids) >= 2 and all(
             player_id in self.ready for player_id in self.player_ids
         )
 
@@ -133,6 +157,26 @@ class GameFlow:
     def ordered_waiting(self) -> list[str]:
         return [pid for pid in self.player_ids if pid not in self.ready]
 
+    def fill_seat(self, player_id: str) -> None:
+        """准备阶段补位，保留原有准备进度，并为新席位初始化插件。"""
+        self.player_ids.append(player_id)
+        self.game = self._create_game()
+
+    def player_left(self, player_id: str) -> None:
+        if player_id not in self.player_ids:
+            return
+        self.player_ids.remove(player_id)
+        self.ready.discard(player_id)
+        if self.phase == self.PHASE_READY or (self.game and self.game.turn == 0):
+            self._remove_seat(player_id)
+
+    def _remove_seat(self, player_id: str) -> None:
+        assert self.game is not None
+        del self.game.players[player_id]
+        manager = getattr(self.game, "buff_manager", None)
+        if manager is not None:
+            manager.remove_player(player_id)
+
     # ------------------------------------------------------------------
     # 出招与结算
     # ------------------------------------------------------------------
@@ -141,17 +185,18 @@ class GameFlow:
         player_id: str,
         skill_id: str,
         targets: list[str],
-        amount: int,
+        params: dict[str, Any] | None = None,
         use_self_damage: bool = False,
         self_damage: bool | None = None,
-        params: dict[str, Any] | None = None,
     ) -> Any:
         if self.phase != self.PHASE_PLAYING or self.game is None:
             raise GameFlowError(
                 "INVALID_STATE", f"当前阶段为 {self.phase}，不能出招"
             )
+        if self.buff_selection_active():
+            raise GameFlowError("INVALID_STATE", "请先按顺序完成 buff 选择，再开始出牌")
         player = self.game.players.get(player_id)
-        if player is None:
+        if player is None or player_id not in self.player_ids:
             raise GameFlowError("UNKNOWN_PLAYER", "玩家不在本局游戏中")
         if not player.alive:
             usable_when_dead = False
@@ -175,7 +220,6 @@ class GameFlow:
             player_id,
             skill_id,
             targets=targets,
-            amount=amount,
             params=params,
             use_self_damage=use_self_damage,
             self_damage=self_damage,
@@ -185,15 +229,35 @@ class GameFlow:
         if self.game is None:
             return False
         pending = self.game.pending_actions
-        return all(pid in pending for pid in self.game.alive_player_ids)
+        return all(pid in pending for pid in self.game.alive_player_ids if pid in self.player_ids)
 
     def resolve_turn(self) -> TurnOutcome:
         """统一结算当前回合；若本局结束，立即创建下一局并回到准备阶段。"""
 
+        return self.finish_turn(self.resolve_actions())
+
+    def resolve_actions(self) -> TurnResult:
+        """结算期间保留离席玩家，其他玩家已选的目标仍然有效。"""
+
         if self.game is None:
             raise GameFlowError("INVALID_STATE", "当前没有进行中的对局")
-        result = self.game.resolve_turn()
+        if self.buff_selection_active():
+            raise GameFlowError("INVALID_STATE", "请先按顺序完成 buff 选择，再开始结算")
+        absent = self.game.players.keys() - self.player_ids
+        return self.game.resolve_turn(absent_players=absent)
+
+    def finish_turn(self, result: TurnResult) -> TurnOutcome:
+        """回合交界处清理席位，再按实际剩余人数判定胜者。"""
+        assert self.game is not None
+        departed = self.game.players.keys() - self.player_ids
+        removed = []
+        if departed:
+            removed = [p for p in serialize_state(self.game)["players"] if p["id"] in departed]
+            for player in removed:
+                self._remove_seat(player["id"])
+            result = replace(result, winner=self.game.winner)
         result_data = serialize_result(self.game, result)
+        result_data["departed"] = removed
         state_data = self.state_with_plugins()
         game_over = self.game.game_over
         winner = self.game.winner
@@ -251,8 +315,11 @@ class GameFlow:
             logger.info(
                 "已启用服务端插件：%s（新增技能：%s）",
                 info["name"],
-                [skill["skill_id"] for skill in added_skills],
+                "、".join(skill["name"] for skill in added_skills) or "无",
             )
+        manager = getattr(game, "buff_manager", None)
+        if manager is not None and self.buff_question_provider is not None:
+            manager.question_provider = self.buff_question_provider
         return game
 
     def reset_to_lobby(self) -> None:

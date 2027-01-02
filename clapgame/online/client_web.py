@@ -31,10 +31,18 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .protocol import DEFAULT_HOST, DEFAULT_PORT
+from .serialize import parse_action_params
 
 logger = logging.getLogger("clapgame.online.client_web")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 CLIENT_PAGE_FILE = STATIC_DIR / "client_web.html"
+ARENA_FILES = {
+    "/arena": ("index.html", "text/html"),
+    "/arena/": ("index.html", "text/html"),
+    "/arena/arena.css": ("arena.css", "text/css"),
+    "/arena/arena.js": ("arena.js", "text/javascript"),
+    "/arena/ink.js": ("ink.js", "text/javascript"),
+}
 DEFAULT_WEB_PORT = 11453
 ROUND_RESULT_DISPLAY_SECONDS = 60.0
 
@@ -90,6 +98,7 @@ class WebGameBridge:
         self.events: deque[dict[str, str]] = deque(maxlen=200)
         self._fatal_error: str | None = None
         self._welcome_received = False
+        self.buff_question: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------
     # 连接管理
@@ -279,9 +288,12 @@ class WebGameBridge:
                 )
             elif message_type == "player_left":
                 self.players = list(message.get("players", []))
-                self._add_event_locked(
-                    str(message.get("message") or "有玩家离开大厅"), "warn"
-                )
+                self.ready_players = list(message.get("ready_players", []))
+                self.waiting_players = list(message.get("waiting_players", []))
+                if "state" in message:
+                    self.state = message["state"]
+                self._add_event_locked(f"{message['player_id']}退出游戏", "player_left")
+                self.events[-1]["id"] = str(time.monotonic_ns())
             elif message_type == "plugins":
                 self.plugins = list(message.get("plugins", []))
                 if self.plugins:
@@ -299,7 +311,11 @@ class WebGameBridge:
                 if message.get("plugins") is not None:
                     self.plugins = list(message.get("plugins", []))
                 self.phase = "ready"
-                self._add_event_locked("人数已满，进入准备阶段", "good")
+                self.ready_players = list(message.get("ready_players", []))
+                self.waiting_players = list(message.get("waiting_players", []))
+                self.ready_sent = self.player_id in self.ready_players
+                self.state = message.get("state", self.state)
+                self._add_event_locked("进入准备阶段", "good")
             elif message_type == "player_ready":
                 self.ready_players = list(message.get("ready_players", []))
                 self.waiting_players = list(message.get("waiting_players", []))
@@ -313,6 +329,7 @@ class WebGameBridge:
                     )
             elif message_type == "game_start":
                 self.state = message.get("state")
+                self.buff_question = None
                 if isinstance(self.state, dict) and self.state.get("plugins"):
                     self.plugins = list(self.state["plugins"])
                 if message.get("match_number"):
@@ -354,14 +371,38 @@ class WebGameBridge:
                 self.action_confirmed = True
                 action = message.get("action") or {}
                 self._add_event_locked(
-                    f"出招已接受：{action.get('name', action.get('skill_id'))}",
+                    f"出招已接受：{action.get('name') or '未知技能'}",
                     "good",
+                )
+            elif message_type == "buff_update":
+                self.state = message.get("state")
+                if isinstance(self.state, dict) and self.state.get("plugins"):
+                    self.plugins = list(self.state["plugins"])
+                if message.get("selection_active"):
+                    self.phase = "time_zero"
+                self._add_event_locked(
+                    str(message.get("message") or "buff 选择已更新"), "info"
+                )
+            elif message_type == "buff_question":
+                question = dict(message.get("question") or {})
+                question["expires_at"] = message.get("expires_at") or (
+                    time.time() + float(message.get("timeout", 15.0))
+                )
+                self.buff_question = question
+            elif message_type == "buff_question_result":
+                self.buff_question = None
+                self._add_event_locked(
+                    "buff 询问已结束："
+                    + ("已发动" if message.get("use") else "已放弃/超时"),
+                    "info",
                 )
             elif message_type == "turn_progress":
                 # 不向界面暴露任何玩家的提交状态；仅兼容旧服务端消息。
                 pass
             elif message_type == "turn_result":
+                previous_players = (self.state or {}).get("players", [])
                 self.state = message.get("state")
+                self.buff_question = None
                 self.last_result = {
                     "turn": message.get("turn"),
                     "result": message.get("result") or {},
@@ -371,6 +412,7 @@ class WebGameBridge:
                 }
                 # 每回合结算后先展示“本回合结算结果”界面：可点击继续，或 60 秒后自动继续。
                 self.round_result = {
+                    "before_players": previous_players,
                     "turn": message.get("turn"),
                     "match_number": message.get("match_number", self.match_number),
                     "result": copy.deepcopy(message.get("result") or {}),
@@ -415,6 +457,7 @@ class WebGameBridge:
                     self.result_acknowledged = False
             elif message_type == "rematch":
                 self.state = message.get("state")
+                self.buff_question = None
                 if isinstance(self.state, dict) and self.state.get("plugins"):
                     self.plugins = list(self.state["plugins"])
                 if message.get("plugins") is not None:
@@ -427,6 +470,7 @@ class WebGameBridge:
                 self.ready_sent = False
                 self.ready_players = list(message.get("ready_players", []))
                 self.waiting_players = list(message.get("waiting_players", []))
+                self.players = self.ready_players + self.waiting_players
                 self.action_submitted = False
                 self.action_confirmed = False
                 self.error = None
@@ -462,7 +506,7 @@ class WebGameBridge:
                 self.error = text
                 self.error_code = code
                 self.error_fatal = fatal
-                if self.action_submitted and not fatal:
+                if self.action_submitted and not self.action_confirmed and not fatal:
                     self.action_submitted = False
                     self.action_confirmed = False
                 self._add_event_locked(f"{code}：{text}", "error")
@@ -510,7 +554,7 @@ class WebGameBridge:
     def send_action(self, payload: dict[str, Any]) -> None:
         skill_id = payload.get("skill_id")
         if not isinstance(skill_id, str) or not skill_id:
-            raise ValueError("skill_id 必须是非空字符串")
+            raise ValueError("请选择技能")
         targets = payload.get("targets", [])
         if targets is None:
             targets = []
@@ -518,16 +562,7 @@ class WebGameBridge:
             isinstance(target, str) for target in targets
         ):
             raise ValueError("targets 必须是玩家 ID 字符串列表")
-        amount = payload.get("amount", 0)
-        if not isinstance(amount, int) or isinstance(amount, bool):
-            raise ValueError("amount 必须是整数")
-        params = payload.get("params", {})
-        if params is None:
-            params = {}
-        if not isinstance(params, dict) or not all(
-            isinstance(key, str) for key in params
-        ):
-            raise ValueError("params 必须是键为字符串的对象")
+        params = parse_action_params(payload)
         use_self_damage = payload.get("use_self_damage", False)
         if not isinstance(use_self_damage, bool):
             raise ValueError("use_self_damage 必须是布尔值")
@@ -560,7 +595,6 @@ class WebGameBridge:
             "type": "action",
             "skill_id": skill_id,
             "targets": list(targets),
-            "amount": amount,
             "params": params,
             "use_self_damage": use_self_damage,
         }
@@ -572,6 +606,46 @@ class WebGameBridge:
                 self.action_confirmed = False
                 self._add_event_locked(f"发送出招失败：{exc}", "error")
             raise ConnectionError(str(exc)) from exc
+
+    # ------------------------------------------------------------------
+    # 状态快照
+    # ------------------------------------------------------------------
+    def send_buff_choose(self, buff_id: Any) -> None:
+        if not isinstance(buff_id, str) or not buff_id:
+            raise ValueError("buff_id 必须是非空字符串")
+        with self._lock:
+            if not self.connected:
+                raise ConnectionError("尚未连接服务端")
+            state = self.state or {}
+            buff = state.get("buff") or {}
+            if not buff.get("active"):
+                raise ValueError("当前不在 buff 选择阶段")
+            if buff.get("current_player") != self.player_id:
+                raise ValueError("尚未轮到你选择 buff")
+        self._send({"type": "buff_choose", "buff_id": buff_id})
+
+    def send_buff_answer(self, payload: dict[str, Any]) -> None:
+        with self._lock:
+            if not self.connected:
+                raise ConnectionError("尚未连接服务端")
+            question = self.buff_question
+            if not question:
+                raise ValueError("当前没有待回答的 buff 询问")
+            if question.get("player_id") != self.player_id:
+                raise ValueError("该 buff 询问不属于你")
+            question_id = payload.get("question_id") or question.get("id")
+            use = payload.get("use", False)
+            if not isinstance(use, bool):
+                raise ValueError("use 必须是布尔值")
+            message: dict[str, Any] = {
+                "type": "buff_answer",
+                "question_id": question_id,
+                "use": use,
+            }
+            target = payload.get("target")
+            if target is not None:
+                message["target"] = target
+        self._send(message)
 
     # ------------------------------------------------------------------
     # 状态快照
@@ -605,6 +679,14 @@ class WebGameBridge:
             remaining = 0.0
             if show_round and self.round_result_deadline is not None:
                 remaining = max(0.0, self.round_result_deadline - time.time())
+            buff_question = copy.deepcopy(self.buff_question)
+            if buff_question is not None:
+                expires_at = buff_question.get("expires_at")
+                buff_question["remaining"] = (
+                    max(0.0, float(expires_at) - time.time())
+                    if isinstance(expires_at, (int, float))
+                    else 0.0
+                )
             return {
                 "connected": self.connected,
                 "server_closed": self.server_closed,
@@ -618,6 +700,7 @@ class WebGameBridge:
                 "waiting_players": list(self.waiting_players),
                 "plugins": copy.deepcopy(self.plugins),
                 "state": copy.deepcopy(self.state),
+                "buff_question": buff_question,
                 "last_result": copy.deepcopy(self.last_result),
                 "last_match": copy.deepcopy(self.last_match),
                 "round_result": copy.deepcopy(self.round_result),
@@ -666,17 +749,17 @@ class _ClientWebHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self) -> None:
+    def _send_static(self, path: Path, content_type: str) -> None:
         try:
-            body = CLIENT_PAGE_FILE.read_bytes()
+            body = path.read_bytes()
         except OSError:
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": "找不到客户端页面 client_web.html"},
+                {"error": f"找不到客户端文件 {path.name}"},
             )
             return
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -701,7 +784,12 @@ class _ClientWebHandler(BaseHTTPRequestHandler):
         self.app.touch()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            self._send_html()
+            self._send_static(CLIENT_PAGE_FILE, "text/html")
+        elif path in ARENA_FILES:
+            filename, mime = ARENA_FILES[path]
+            self._send_static(STATIC_DIR / "arena" / filename, mime)
+        elif path in ("/choice_filters.js", "/game_ui.js", "/game_ui.css"):
+            self._send_static(STATIC_DIR / path[1:], "text/css" if path.endswith(".css") else "text/javascript")
         elif path == "/api/state":
             self._send_json(HTTPStatus.OK, self.app.snapshot())
         elif path == "/api/defaults":
@@ -720,6 +808,10 @@ class _ClientWebHandler(BaseHTTPRequestHandler):
                 data = self.app.ready()
             elif path == "/api/action":
                 data = self.app.action(payload)
+            elif path == "/api/buff_choose":
+                data = self.app.buff_choose(payload)
+            elif path == "/api/buff_answer":
+                data = self.app.buff_answer(payload)
             elif path == "/api/disconnect":
                 data = self.app.disconnect()
             elif path == "/api/continue":
@@ -829,6 +921,7 @@ class ClientWebServer:
             "waiting_players": [],
             "plugins": [],
             "state": None,
+            "buff_question": None,
             "last_result": None,
             "last_match": None,
             "round_result": None,
@@ -904,6 +997,26 @@ class ClientWebServer:
             raise ConnectionError("尚未连接服务端")
         try:
             self.bridge.send_action(payload)
+        except (ValueError, ConnectionError) as exc:
+            self._last_error = str(exc)
+            raise
+        return self.bridge.snapshot()
+
+    def buff_choose(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.bridge is None:
+            raise ConnectionError("尚未连接服务端")
+        try:
+            self.bridge.send_buff_choose(payload.get("buff_id"))
+        except (ValueError, ConnectionError) as exc:
+            self._last_error = str(exc)
+            raise
+        return self.bridge.snapshot()
+
+    def buff_answer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.bridge is None:
+            raise ConnectionError("尚未连接服务端")
+        try:
+            self.bridge.send_buff_answer(payload)
         except (ValueError, ConnectionError) as exc:
             self._last_error = str(exc)
             raise

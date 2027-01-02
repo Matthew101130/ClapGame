@@ -5,19 +5,27 @@ from __future__ import annotations
 import argparse
 import json
 import threading
+import time
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
+from uuid import uuid4
 
 from ..core.engine import GameEngine
 from ..core.errors import ClapGameError
-from ..core.models import SKILL_TYPE_DAMAGE, Action
-from ..core.registry import Skill
+from ..online.serialize import (
+    parse_action_params,
+    serialize_action,
+    serialize_result,
+    serialize_skill,
+)
 from ..skills.basic import install_builtin_skills
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 INDEX_FILE = STATIC_DIR / "index.html"
+SHARED_STATIC = Path(__file__).resolve().parents[1] / "online" / "static"
 MAX_PLAYERS = 20
 MAX_STARTING_RESOURCE = 99
 
@@ -32,98 +40,8 @@ def _player_ids(count: int) -> list[str]:
     return ids
 
 
-def _skill_to_dict(skill: Skill) -> dict[str, Any]:
-    metadata = skill.metadata
-    cost = metadata.cost
-    rule = metadata.target_rule
-    return {
-        "skill_id": metadata.skill_id,
-        "name": metadata.name,
-        "description": metadata.description,
-        "phase": metadata.phase.value,
-        "damage_type": metadata.damage_type,
-        "skill_type": metadata.skill_type,
-        "supports_self_damage": metadata.skill_type == SKILL_TYPE_DAMAGE,
-        "usable_when_dead": metadata.usable_when_dead,
-        "cost": {
-            "fixed": dict(cost.fixed),
-            "amount_resource": cost.amount_resource,
-            "amount_minimum": cost.amount_minimum,
-            "param_costs": dict(cost.param_costs),
-            "param_aliases": dict(cost.param_aliases),
-        },
-        "target_rule": {
-            "min_targets": rule.min_targets,
-            "max_targets": rule.max_targets,
-            "allow_self": rule.allow_self,
-            "allow_others": rule.allow_others,
-            "default_all_others": rule.default_all_others,
-        },
-    }
-
-
-def _action_to_dict(engine: GameEngine, action: Action) -> dict[str, Any]:
-    try:
-        name = engine.registry.resolve(action.skill_id).metadata.name
-    except ClapGameError:
-        name = action.skill_id
-    return {
-        "skill_id": action.skill_id,
-        "name": name,
-        "targets": list(action.targets),
-        "amount": action.amount,
-        "params": dict(action.params),
-        "use_self_damage": action.use_self_damage,
-        "self_damage": action.use_self_damage,
-    }
-
-
-def _revive_to_dict(revive: Any) -> dict[str, Any]:
-    return {
-        "player_id": revive.player_id,
-        "reason": revive.reason,
-        "skill_id": revive.skill_id,
-        "hp_before": revive.hp_before,
-        "hp_after": revive.hp_after,
-        "revive_count_before": revive.revive_count_before,
-        "revive_count_after": revive.revive_count_after,
-    }
-
-
-def _result_to_dict(engine: GameEngine, result: Any) -> dict[str, Any]:
-    return {
-        "turn": result.turn,
-        "actions": {
-            pid: _action_to_dict(engine, action)
-            for pid, action in result.actions.items()
-        },
-        "packets": [
-            {
-                "source": packet.source,
-                "target": packet.target,
-                "segments": list(packet.segments),
-                "amount": packet.amount,
-                "skill_id": packet.skill_id,
-                "damage_type": packet.damage_type,
-                "origin": packet.origin,
-                "reversible": packet.reversible,
-            }
-            for packet in result.packets
-        ],
-        "final_damage": dict(result.final_damage),
-        "final_segments": {
-            pid: list(segments)
-            for pid, segments in getattr(result, "final_segments", {}).items()
-        },
-        "hp_loss": dict(result.hp_loss),
-        "deaths": list(result.deaths),
-        "winner": result.winner,
-        "logs": list(result.logs),
-        "revives": [
-            _revive_to_dict(revive)
-            for revive in getattr(result, "revives", ())
-        ],
-    }
+class SessionChanged(Exception):
+    """请求所属的对局已被替换。"""
 
 
 class GameSession:
@@ -135,6 +53,7 @@ class GameSession:
         starting_knives: int = 0,
         starting_electricity: int = 0,
         use_example_plugin: bool = False,
+        use_buffs_plugin: bool = False,
     ) -> None:
         if (
             not isinstance(player_count, int)
@@ -167,7 +86,118 @@ class GameSession:
         install_builtin_skills(engine)
         if use_example_plugin:
             engine.register_plugin("example")
+        if use_buffs_plugin:
+            engine.register_plugin("buffs")
+        self.session_id = uuid4().hex
+        self.condition = threading.Condition()
+        self._closed = False
+        self._revision = 0
+        self._pending_question: dict[str, Any] | None = None
+        self._question_deadline: float | None = None
+        self._question_response: dict[str, Any] | None = None
+        if getattr(engine, "buff_manager", None) is not None:
+            engine.buff_manager.question_provider = self._provide_question
+            engine.buff_manager.start_selection(list(engine.players))
         self.engine = engine
+        self._resolving = False
+
+    def close(self) -> None:
+        with self.condition:
+            self._closed = True
+            self.condition.notify_all()
+
+    def _provide_question(
+        self, question: dict[str, Any], timeout: float
+    ) -> dict[str, Any] | None:
+        with self.condition:
+            self._pending_question = dict(question)
+            self._question_response = None
+            self._question_deadline = time.time() + float(timeout)
+            self._revision += 1
+            # 等待时释放对局锁，允许查询、回答和换局。换局后终止旧结算。
+            self.condition.wait_for(
+                lambda: self._closed or self._pending_question is None, timeout
+            )
+            response = self._question_response
+            self._pending_question = None
+            self._question_deadline = None
+            self._question_response = None
+            if self._closed:
+                raise SessionChanged
+        return response
+
+    def _buff_view(self) -> dict[str, Any] | None:
+        manager = getattr(self.engine, "buff_manager", None)
+        if manager is None:
+            return None
+        view = manager.view()
+        view["player_buffs"] = {
+            pid: manager.player_view(pid) for pid in self.engine.players
+        }
+        with self.condition:
+            question = self._pending_question
+            deadline = self._question_deadline
+        if question is not None:
+            question = dict(question)
+            question["remaining"] = (
+                max(0.0, deadline - time.time()) if deadline else 0.0
+            )
+            view["question"] = question
+        else:
+            view["question"] = None
+        return view
+
+    def choose_buff(self, player_id: Any, buff_id: Any) -> dict[str, Any]:
+        manager = getattr(self.engine, "buff_manager", None)
+        if manager is None:
+            raise ValueError("本局未启用 buff 插件")
+        if self._resolving:
+            raise ValueError("回合正在结算中，不能选择 buff")
+        if not isinstance(player_id, str) or not isinstance(buff_id, str):
+            raise ValueError("player_id 与 buff_id 必须是字符串")
+        manager.choose(player_id, buff_id)
+        return self._updated_state()
+
+    def _buff_selection_active(self) -> bool:
+        manager = getattr(self.engine, "buff_manager", None)
+        return bool(manager is not None and manager.selection_active)
+
+    def answer_buff(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        manager = getattr(self.engine, "buff_manager", None)
+        if manager is None:
+            raise ValueError("本局未启用 buff 插件")
+        use = payload.get("use", False)
+        if not isinstance(use, bool):
+            raise ValueError("use 必须是布尔值")
+        question_id = payload.get("question_id")
+        target = payload.get("target")
+        with self.condition:
+            question = self._pending_question
+            if question is None:
+                raise ValueError("当前没有待回答的 buff 提问")
+            if question_id is not None and question_id != question.get("id"):
+                raise ValueError("buff 提问已过期")
+            if use:
+                if question.get("requires_target"):
+                    allowed = {
+                        item.get("id") for item in question.get("targets", [])
+                    }
+                    if not isinstance(target, str) or target not in allowed:
+                        raise ValueError("请选择合法的目标玩家")
+                response: dict[str, Any] = {"use": True}
+                if target is not None:
+                    response["target"] = target
+            else:
+                response = {"use": False}
+            self._question_response = response
+            self._pending_question = None
+            self._question_deadline = None
+            self.condition.notify_all()
+            return self._updated_state()
+
+    def _updated_state(self) -> dict[str, Any]:
+        self._revision += 1
+        return self.state()
 
     def state(self) -> dict[str, Any]:
         engine = self.engine
@@ -176,6 +206,7 @@ class GameSession:
         players: list[dict[str, Any]] = []
         for player in engine.players.values():
             action = pending.get(player.player_id)
+            buff_manager = getattr(engine, "buff_manager", None)
             players.append(
                 {
                     "id": player.player_id,
@@ -190,14 +221,22 @@ class GameSession:
                             player.player_id
                         )
                     ],
-                    "pending": _action_to_dict(engine, action) if action else None,
+                    "pending": serialize_action(engine, action) if action else None,
+                    "buff": (
+                        buff_manager.player_view(player.player_id)
+                        if buff_manager is not None
+                        else None
+                    ),
                 }
             )
-        return {
+        state = {
+            "session_id": self.session_id,
+            "revision": self._revision,
+            "resolving": self._resolving,
             "turn": engine.turn,
             "players": players,
             "skills": [
-                _skill_to_dict(skill) for skill in engine.registry.skills.values()
+                serialize_skill(skill) for skill in engine.registry.skills.values()
             ],
             "resource_names": dict(engine.resource_names),
             "can_resolve": not engine.game_over
@@ -206,24 +245,32 @@ class GameSession:
             "winner": engine.winner,
             "game_over": engine.game_over,
             "history": [
-                _result_to_dict(engine, result) for result in engine.history
+                serialize_result(engine, result) for result in engine.history
             ],
+            "buff": self._buff_view(),
         }
+        buff_view = state["buff"]
+        if self._resolving or (buff_view and buff_view.get("active")):
+            state["can_resolve"] = False
+        return state
 
     def submit(
         self,
         player_id: Any,
         skill_id: Any,
         targets: Any = None,
-        amount: Any = 0,
+        params: Any = None,
         use_self_damage: Any = False,
         self_damage: Any = None,
-        params: Any = None,
     ) -> dict[str, Any]:
+        if self._resolving:
+            raise ValueError("回合正在结算中，不能出招")
+        if self._buff_selection_active():
+            raise ValueError("请先按顺序完成 buff 选择，再开始出牌")
         if not isinstance(player_id, str):
             raise ValueError("player_id 必须是字符串")
         if not isinstance(skill_id, str):
-            raise ValueError("skill_id 必须是字符串")
+            raise ValueError("请选择技能")
         if targets is None:
             targets = []
         if not isinstance(targets, (list, tuple)):
@@ -231,8 +278,6 @@ class GameSession:
         for target in targets:
             if not isinstance(target, str):
                 raise ValueError("目标 ID 必须是字符串")
-        if not isinstance(amount, int) or isinstance(amount, bool):
-            raise ValueError("amount 必须是整数")
         if params is None:
             params = {}
         if not isinstance(params, Mapping):
@@ -251,21 +296,30 @@ class GameSession:
             player_id,
             skill_id,
             targets=list(targets),
-            amount=amount,
             params=params,
             use_self_damage=use_self_damage,
         )
-        return self.state()
+        return self._updated_state()
 
     def cancel(self, player_id: Any) -> dict[str, Any]:
+        if self._resolving:
+            raise ValueError("回合正在结算中，不能撤回出招")
         if not isinstance(player_id, str):
             raise ValueError("player_id 必须是字符串")
         self.engine.cancel_action(player_id)
-        return self.state()
+        return self._updated_state()
 
     def resolve(self) -> dict[str, Any]:
-        self.engine.resolve_turn()
-        return self.state()
+        if self._resolving:
+            raise ValueError("回合正在结算中")
+        if self._buff_selection_active():
+            raise ValueError("请先按顺序完成 buff 选择，再开始结算")
+        self._resolving = True
+        try:
+            self.engine.resolve_turn()
+        finally:
+            self._resolving = False
+        return self._updated_state()
 
 
 class ClapGameRequestHandler(BaseHTTPRequestHandler):
@@ -274,10 +328,12 @@ class ClapGameRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            self._send_index()
+            self._send_static(INDEX_FILE, "text/html")
+        elif path in ("/choice_filters.js", "/game_ui.js", "/game_ui.css"):
+            self._send_static(SHARED_STATIC / path[1:], "text/css" if path.endswith(".css") else "text/javascript")
         elif path == "/api/state":
-            with self.server.lock:
-                payload = self.server.session.state()
+            with self.server.current_session() as session:
+                payload = session.state()
             self._send_json(HTTPStatus.OK, payload)
         else:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知路径: {path}"})
@@ -286,9 +342,11 @@ class ClapGameRequestHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         try:
             payload = self._read_json()
-            with self.server.lock:
+            with self.server.current_session() as session:
+                if payload.get("session_id", session.session_id) != session.session_id:
+                    raise SessionChanged
                 if path == "/api/new":
-                    session = GameSession(
+                    new_session = GameSession(
                         player_count=payload.get("player_count", 3),
                         starting_knives=payload.get("starting_knives", 0),
                         starting_electricity=payload.get(
@@ -297,28 +355,45 @@ class ClapGameRequestHandler(BaseHTTPRequestHandler):
                         use_example_plugin=self._flag(
                             payload, "use_example_plugin"
                         ),
+                        use_buffs_plugin=self._flag(
+                            payload, "use_buffs_plugin"
+                        ),
                     )
-                    self.server.session = session
-                    data = session.state()
+                    data = new_session.state()
+                    session.close()
+                    self.server.session = new_session
+                elif path == "/api/resolve":
+                    data = session.resolve()
                 elif path == "/api/submit":
-                    data = self.server.session.submit(
+                    data = session.submit(
                         payload.get("player_id"),
                         payload.get("skill_id"),
                         targets=payload.get("targets"),
-                        amount=payload.get("amount", 0),
-                        params=payload.get("params"),
+                        params=parse_action_params(payload),
                         use_self_damage=payload.get("use_self_damage", False),
                         self_damage=payload.get("self_damage"),
                     )
                 elif path == "/api/cancel":
-                    data = self.server.session.cancel(payload.get("player_id"))
-                elif path == "/api/resolve":
-                    data = self.server.session.resolve()
+                    data = session.cancel(payload.get("player_id"))
+                elif path == "/api/buff_choose":
+                    data = session.choose_buff(
+                        payload.get("player_id"), payload.get("buff_id")
+                    )
+                elif path == "/api/buff_answer":
+                    data = session.answer_buff(payload)
                 else:
                     self._send_json(
                         HTTPStatus.NOT_FOUND, {"error": f"未知路径: {path}"}
                     )
                     return
+        except SessionChanged:
+            with self.server.current_session() as session:
+                current = session.state()
+            self._send_json(
+                HTTPStatus.CONFLICT,
+                {"error": "对局已切换，请在当前对局重新操作。", "state": current},
+            )
+            return
         except (ClapGameError, ValueError, TypeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -358,17 +433,17 @@ class ClapGameRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("请求体必须是 JSON 对象")
         return payload
 
-    def _send_index(self) -> None:
+    def _send_static(self, path: Path, content_type: str) -> None:
         try:
-            body = INDEX_FILE.read_bytes()
+            body = path.read_bytes()
         except OSError:
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": "找不到前端页面 index.html"},
+                {"error": f"找不到前端文件 {path.name}"},
             )
             return
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -397,7 +472,16 @@ class ClapGameHTTPServer(ThreadingHTTPServer):
     ) -> None:
         super().__init__(server_address, ClapGameRequestHandler)
         self.session = session
-        self.lock = threading.Lock()
+
+    @contextmanager
+    def current_session(self) -> Iterator[GameSession]:
+        """锁定当前对局。等待锁期间若已换局，改用新对局的锁。"""
+        while True:
+            session = self.session
+            with session.condition:
+                if session is self.session:
+                    yield session
+                    return
 
 
 def create_server(

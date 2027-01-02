@@ -6,10 +6,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
+from ...core import apply_damage_bonus
 from ...core.engine import GameEngine
-from ...core.errors import InvalidActionError
 from ...core.events import EventPhase
 from ...core.models import (
     DAMAGE_NONE,
@@ -42,7 +40,7 @@ class MeditateSkill(BaseSkill):
     metadata = SkillMetadata(
         skill_id="meditate",
         name="冥想",
-        description="无消耗，获得 1 点 mana。",
+        description="获得 1 点魔力。",
         cost=CostSpec(),
         target_rule=_NO_TARGET,
         phase=ResolutionPhase.PREPARE,
@@ -50,18 +48,12 @@ class MeditateSkill(BaseSkill):
         skill_type=SKILL_TYPE_BASIC_RESOURCE,
     )
 
-    def validate(self, ctx: TurnContext, action: Action) -> None:
-        if action.amount != 0:
-            raise InvalidActionError(
-                f"技能 {action.skill_id} 不接受 amount 参数，当前为 {action.amount}"
-            )
-
     def activate(self, ctx: TurnContext, action: Action) -> None:
         player = ctx.players[action.player_id]
         player.add_resource(RESOURCE_MANA, 1)
         ctx.log(
             f"技能准备：玩家 {action.player_id} 使用「冥想」，"
-            f"获得 1 点 mana（当前 {player.get_resource(RESOURCE_MANA)} 点）"
+            f"获得 1 点魔力（当前 {player.get_resource(RESOURCE_MANA)} 点）"
         )
 
 
@@ -71,7 +63,7 @@ class FireballSkill(BaseSkill):
     metadata = SkillMetadata(
         skill_id="fireball",
         name="火球",
-        description="消耗 1 点 mana，对 1 个其他存活目标造成 2 段×1 点攻击。",
+        description="消耗 1 点魔力，对 1 名其他存活玩家发动 2 段攻击，每段 2 点（含 1 点加成）。",
         cost=CostSpec(fixed={RESOURCE_MANA: 1}),
         target_rule=TargetRule(
             min_targets=1,
@@ -98,31 +90,21 @@ class FireballSkill(BaseSkill):
 
 
 def _boost_fireball(ctx: TurnContext) -> None:
-    """监听伤害修正阶段：给每个火球伤害包的总伤害 +1（加到第一段）。"""
-
-    boosted = []
-    for packet in ctx.packets:
-        if packet.skill_id == "fireball":
-            segments = list(packet.segments)
-            if segments:
-                segments[0] += 1
-            else:
-                segments = [1]
-            boosted.append(replace(packet, segments=tuple(segments)))
-            ctx.log(
-                f"[示例插件] 火球伤害 +1：{packet.source} → {packet.target}，"
-                f"各段 {segments}"
-            )
-        else:
-            boosted.append(packet)
-    ctx.packets = boosted
+    boosted = apply_damage_bonus(
+        ctx, 1, condition=lambda packet, part, index: part.skill_id == FireballSkill.metadata.skill_id,
+    )
+    for packet in boosted:
+        ctx.log(
+            f"[示例插件] 火球每段伤害 +1：{packet.source} → {packet.target}，"
+            f"各段 {list(packet.segments)}"
+        )
 
 
 class ExamplePlugin:
     """示例插件：注册冥想/火球技能、新增 mana 资源、监听并修改伤害。"""
 
     name = "example"
-    description = "示例插件：新增魔力资源与“冥想”“火球”技能，火球伤害 +1"
+    description = "示例插件：新增魔力资源与“冥想”“火球”技能，火球每段伤害 +1"
 
     def install(self, engine: GameEngine) -> None:
         engine.register_resource_name(RESOURCE_MANA, "魔力")

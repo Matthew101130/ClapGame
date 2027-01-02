@@ -172,6 +172,132 @@
   }
   select { min-width: 260px; max-width: 100%; }
   input[type="number"] { width: 90px; }
+  /* 技能与 buff 共用的分组卡片选择器 */
+  .skill-row { align-items: flex-start; }
+  .skill-row .row-label { padding-top: 9px; }
+  .skill-picker { position: relative; flex: 1 1 320px; max-width: 560px; min-width: 0; }
+  .skill-control { display: flex; align-items: stretch; width: 100%; min-width: 0; }
+  .skill-control .skill-trigger {
+    flex: 1 1 auto; width: auto; min-width: 0;
+    border-top-right-radius: 0; border-bottom-right-radius: 0;
+  }
+  .skill-detail-toggle {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    padding: 0 12px; border: 1px solid var(--line); border-left: 0;
+    border-radius: 0 10px 10px 0; background: #0b191a; color: var(--amber);
+    font-family: var(--sans); font-size: 13px; font-weight: 600; letter-spacing: .08em;
+    line-height: 1; white-space: nowrap;
+  }
+  .skill-detail-toggle:hover, .skill-detail-toggle[aria-expanded="true"] {
+    border-color: rgba(242, 184, 75, .7); background: rgba(242, 184, 75, .1); color: #ffc766;
+  }
+  .skill-detail-toggle:focus-visible { outline: 2px solid rgba(242, 184, 75, .75); outline-offset: 1px; }
+  .skill-trigger {
+    width: 100%; display: flex; align-items: center; gap: 10px;
+    padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: #0b191a; color: var(--ink); text-align: left;
+  }
+  .skill-trigger:hover, .skill-trigger[aria-expanded="true"] { border-color: rgba(242, 184, 75, .7); }
+  .skill-trigger[aria-expanded="true"] { box-shadow: 0 0 0 2px rgba(242, 184, 75, .16); }
+  .skill-trigger:focus-visible { outline: 2px solid rgba(242, 184, 75, .75); outline-offset: 1px; }
+  .skill-trigger-main { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .skill-trigger-name { font-family: var(--serif); font-size: 16px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .skill-trigger-type {
+    flex-shrink: 0; max-width: 100%; font-size: 11px; color: var(--mint);
+    border: 1px solid rgba(111, 211, 176, .4); border-radius: 999px; padding: 1px 7px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .skill-trigger-main .skill-trigger-type { max-width: 12em; }
+  .skill-trigger-caret { margin-left: auto; color: var(--amber); font-size: 12px; transition: transform .2s ease; }
+  .skill-trigger[aria-expanded="true"] .skill-trigger-caret { transform: rotate(180deg); }
+  .skill-panel {
+    position: fixed; z-index: 60; display: flex; flex-direction: column;
+    padding: 10px; border: 1px solid rgba(242, 184, 75, .45); border-radius: 16px;
+    background: rgba(17, 40, 41, .98); box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+  }
+  .skill-search {
+    display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+    padding: 7px 11px; border: 1px solid var(--line); border-radius: 10px;
+    background: #0b191a;
+  }
+  .skill-search:focus-within { border-color: rgba(242, 184, 75, .75); box-shadow: 0 0 0 2px rgba(242, 184, 75, .14); }
+  .skill-search-icon { color: var(--muted); flex: 0 0 auto; }
+  .skill-search input {
+    flex: 1 1 auto; min-width: 0; padding: 0; border: 0; outline: 0;
+    background: transparent; color: var(--ink); font-size: 14px;
+  }
+  .skill-search input::placeholder { color: #5f7f79; }
+  .choice-filters { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; }
+  .choice-filters select, .choice-filters button {
+    min-width: 0; padding: 5px 8px; font-size: inherit; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; background: #0b191a;
+  }
+  .choice-filters select { max-width: 48%; cursor: pointer; }
+  .choice-filters button { flex: none; color: var(--mint); }
+  .choice-filters button:disabled { color: var(--muted); opacity: .6; cursor: default; }
+  .choice-filters .filtered, .choice-filters select:focus-visible { border-color: var(--mint); color: var(--mint); }
+  .skill-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; padding-right: 4px; overscroll-behavior: contain; }
+  .skill-list::-webkit-scrollbar { width: 8px; }
+  .skill-list::-webkit-scrollbar-thumb { background: rgba(111, 211, 176, .28); border-radius: 999px; }
+  .skill-list::-webkit-scrollbar-thumb:hover { background: rgba(111, 211, 176, .45); }
+  .skill-list::-webkit-scrollbar-track { background: transparent; }
+  .skill-group + .skill-group { margin-top: 12px; }
+  .skill-group-title {
+    display: flex; align-items: center; gap: 6px; margin: 0 2px 6px;
+    font-family: var(--serif); font-size: 13px; font-weight: 700; color: var(--amber);
+  }
+  .skill-group-count { font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--muted); }
+  .skill-group-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .skill-option {
+    position: relative; display: flex; align-items: center; min-height: 42px;
+    min-width: 0; padding: 8px 20px 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+    background: rgba(23, 51, 52, .4); color: var(--ink); text-align: left;
+  }
+  .skill-option:hover { border-color: rgba(111, 211, 176, .55); background: rgba(23, 51, 52, .8); }
+  .skill-option:focus-visible, .skill-option.is-active { outline: 2px solid rgba(242, 184, 75, .75); outline-offset: 1px; }
+  .skill-option.selected { border-color: rgba(242, 184, 75, .8); background: rgba(242, 184, 75, .14); }
+  .skill-option-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .skill-option-check { position: absolute; top: 6px; right: 8px; font-size: 11px; color: var(--amber); }
+  .skill-empty, .skill-group-title, .skill-detail-inner, .skill-desc { overflow-wrap: anywhere; }
+  .skill-empty { padding: 26px 10px; text-align: center; color: var(--muted); font-size: 13px; }
+  .skill-panel-foot {
+    flex: 0 0 auto; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--line);
+    font-size: 11px; color: #5f7f79; font-family: var(--mono);
+  }
+  /* 出招详情：从“详情”按钮右侧滑出的浮层；选择框尺寸与位置保持不变 */
+  .skill-detail-drawer {
+    position: fixed; z-index: 62; display: flex; flex-direction: column;
+    border: 1px solid rgba(242, 184, 75, .45); border-radius: 12px;
+    background: rgba(17, 40, 41, .98); box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transform: translateX(-18px) scale(.97); transform-origin: left center;
+    transition: opacity .22s ease, transform .3s cubic-bezier(.22, .8, .36, 1), visibility 0s linear .3s;
+  }
+  .skill-detail-drawer.open {
+    opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(0) scale(1);
+    transition: opacity .22s ease, transform .3s cubic-bezier(.22, .8, .36, 1), visibility 0s;
+  }
+  .skill-detail-inner { width: 100%; min-width: 0; display: flex; flex-direction: column; max-height: inherit; min-height: 0; overflow: hidden; }
+  .skill-detail-head {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 14px 10px; border-bottom: 1px solid var(--line);
+    background: rgba(23, 51, 52, .75); border-radius: 12px 12px 0 0;
+  }
+  .skill-detail-eyebrow { font-size: 11px; letter-spacing: .08em; color: var(--muted); }
+  .skill-detail-title { font-family: var(--serif); font-size: 19px; font-weight: 700; color: var(--amber); }
+  .skill-detail-close {
+    flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; padding: 0;
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    font-size: 18px; line-height: 1;
+  }
+  .skill-detail-close:hover { color: var(--ink); border-color: var(--muted); }
+  .skill-detail-body { flex: 0 1 auto; padding: 12px 14px 14px; overflow-y: auto; min-height: 0; font-size: 13px; }
+  .skill-detail-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .skill-detail-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .skill-detail-desc { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .skill-detail-body .detail-row .v { font-family: var(--sans); max-width: 62%; overflow-wrap: anywhere; }
+  .skill-detail-body .detail-subtitle { margin: 12px 0 4px; }
   .skill-desc { font-size: 12px; color: var(--muted); min-height: 18px; }
   .targets { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
   .targets label { display: inline-flex; align-items: center; gap: 5px; }
@@ -203,36 +329,12 @@
   .main-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
   .main-col .panel + .panel { margin-top: 0; }
 
-  .life-panel {
-    border: 1px solid var(--line); border-radius: 16px; background: var(--panel);
-    padding: 12px 16px 14px;
-  }
-  .life-me {
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px dashed var(--line);
-  }
-  .life-me .label { font-size: 12px; color: var(--muted); }
-  .life-me .pips { display: inline-flex; gap: 4px; }
-  .life-me .pip { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); }
-  .life-me .pip.filled { background: var(--mint); border-color: var(--mint); }
-  .life-me .num { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--mint); }
-  .life-me.dead .num { color: var(--coral); }
-  .life-me.dead .pip.filled { background: var(--coral); border-color: var(--coral); }
-  .life-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-  .life-title h3 { margin: 0; font-family: var(--serif); font-size: 15px; }
-  .life-title .hint { margin: 0; }
-  .life-all { display: flex; flex-wrap: wrap; gap: 8px 18px; }
-  .life-player { display: flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 10px; background: rgba(23, 51, 52, .3); font-size: 13px; }
-  .life-player.me { border-color: rgba(242, 184, 75, .65); background: rgba(242, 184, 75, .08); }
-  .life-player.dead { border-color: rgba(255, 122, 102, .35); opacity: .78; }
-  .life-player .id { font-family: var(--mono); font-weight: 700; color: var(--amber); }
-  .life-player .me-tag { font-size: 10px; color: var(--blue); border: 1px solid rgba(124, 196, 214, .45); border-radius: 999px; padding: 0 5px; }
-  .life-player .pips { display: inline-flex; gap: 3px; }
-  .life-player .pip { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--line); }
-  .life-player .pip.filled { background: var(--mint); border-color: var(--mint); }
-  .life-player.dead .pip.filled { background: var(--coral); border-color: var(--coral); }
-  .life-player .num { font-family: var(--mono); font-size: 12px; color: var(--muted); }
-  .life-player.me .num { color: var(--ink); }
+  #life-panel { height: clamp(255px, 40vh, 440px); overflow: auto; }
+  #round-table { height: max(425px, calc(100dvh - 235px)); overflow: auto; }
+  .round-result-screen { margin-top: 12px; }
+  #buff-question { position: sticky; top: 0; z-index: 40; background-color: var(--bg); }
+  #buff-question:not([hidden]) + #stage .pending-box { display: none; }
+  .seat-meta .cg-health { width: 104px; }
 
   .resource-panel { background: var(--panel); }
   .resource-toggle {
@@ -310,23 +412,44 @@
   .result-round pre { margin: 8px 0 0; padding: 8px 10px; background: #081314; border-radius: 5px; color: #b7d8cf; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
   .continue-row { margin-top: 26px; display: flex; justify-content: center; }
   .continue-btn { padding: 12px 46px; font-size: 17px; font-family: var(--serif); }
-  .round-title { margin: 0 0 14px; font-family: var(--serif); font-size: 34px; font-weight: 700; color: var(--ink); line-height: 1.2; }
-  .round-sub { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
   .round-footer { margin-top: 24px; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; }
   .round-countdown { font-family: var(--mono); font-size: 13px; color: var(--amber); }
 
-  /* 死亡/胜利/失败显著提示 */
-  .death-overlay {
-    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
-    background: rgba(8, 19, 20, .82); padding: 24px;
+  /* buff 选择与回合外询问 */
+  .buff-current { font-size: 12px; color: var(--muted); }
+  .buff-confirm { display: grid; justify-items: center; gap: 8px; text-align: center; }
+  .buff-current strong { color: var(--amber); font-family: var(--mono); }
+  .buff-character {
+    display: inline-grid; grid-template-columns: minmax(0, 1fr); justify-items: start;
+    width: fit-content; max-width: 100%; min-width: 0; vertical-align: top; line-height: 1.35; overflow-wrap: anywhere;
   }
-  .death-card {
-    max-width: 440px; width: 100%; text-align: center; padding: 28px 30px;
-    border: 2px solid rgba(255, 122, 102, .7); border-radius: 16px; background: var(--panel);
+  .buff-character > span { max-width: 100%; }
+  .buff-title {
+    justify-self: stretch; padding-left: 1.4em; text-align: right;
+    font: 400 11px/1.4 var(--sans); color: #a4a8ab;
   }
-  .death-card h2 { margin: 0 0 8px; font-family: var(--serif); font-size: 34px; color: var(--coral); }
-  .death-card p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
-
+  .seat-meta .buff-character, .buff-chosen-item .buff-character { color: var(--ink); }
+  .buff-card {
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    background: rgba(23, 51, 52, .45); font-size: 13px;
+  }
+  .buff-header { font-family: var(--serif); font-size: 16px; font-weight: 700; color: var(--amber); }
+  .buff-skills { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .buff-skill {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+    background: rgba(12, 27, 28, .65);
+  }
+  .buff-skill summary { cursor: pointer; display: flex; align-items: center; gap: 7px; list-style: none; }
+  .buff-skill summary::-webkit-details-marker { display: none; }
+  .buff-tag {
+    display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid rgba(124, 196, 214, .45); color: var(--blue);
+  }
+  .buff-name { font-weight: 600; color: var(--ink); }
+  .buff-desc { margin-top: 6px; color: var(--muted); line-height: 1.6; }
+  .buff-chosen { display: flex; flex-direction: column; gap: 6px; }
+  .buff-chosen-item { font-size: 13px; color: var(--muted); }
+  .buff-chosen-item strong { color: var(--amber); font-family: var(--mono); }
   @media (max-width: 860px) {
     .grid { grid-template-columns: 1fr; }
     .steps { grid-template-columns: 1fr; }
@@ -336,8 +459,14 @@
     .resource-grid { gap: 8px; padding: 2px 12px 14px; }
     .player-detail-float { right: 16px; top: 72px; width: auto; left: 16px; }
   }
+  @media (max-width: 560px) {
+    .skill-trigger-main { flex-wrap: wrap; row-gap: 3px; }
+    .skill-trigger-main .skill-trigger-type { max-width: 100%; }
+    .skill-group-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
+<link rel="stylesheet" href="/game_ui.css">
 </head>
 <body>
 <div class="shell">
@@ -401,27 +530,16 @@
     </aside>
 
     <div class="main-col">
-      <section class="life-panel" id="life-panel">
-        <div class="life-me" id="life-me">
-          <span class="label">你的生命</span>
-          <span class="pips" id="life-me-pips"></span>
-          <span class="num" id="life-me-num">—</span>
-        </div>
-        <div class="life-title">
-          <h3>所有玩家生命值</h3>
-          <span class="hint" id="life-hint"></span>
-        </div>
-        <div class="life-all" id="life-all"><span class="hint">尚未连接服务端。</span></div>
-      </section>
-
+      <section id="life-panel" aria-label="所有玩家生命值，底部为你的生命" hidden></section>
+      <div id="buff-question" aria-live="polite" hidden></div>
       <section class="panel stage" id="stage">
         <div class="hero-empty">
           <h2>先在右上角输入服务端地址并连接</h2>
           <p>这是一个三人称视角的回合制对战界面：你只会看到自己的出招确认；其他玩家是否已经出招不会公开，所有人都提交后服务端一次性结算。</p>
           <ol class="steps">
             <li><strong>连接</strong>服务端会为每位玩家分配或校验名字，人数达到 N 后进入准备阶段。</li>
-            <li><strong>准备</strong>所有玩家点击“准备”后游戏开始；插件与技能由服务端下发。</li>
-            <li><strong>出招</strong>选择技能、目标、数量与是否使用自伤，等待服务端统一结算。</li>
+            <li><strong>准备</strong>所有玩家点击“准备”后游戏开始。</li>
+            <li><strong>出招</strong>选择技能，按提示选择目标和资源用量。使用伤害类技能时可勾选“使用自伤”。</li>
           </ol>
         </div>
       </section>
@@ -436,7 +554,7 @@
     </div>
   </main>
 
-  <section class="result-screen round-result-screen" id="round-result-screen" hidden></section>
+  <section class="round-result-screen" id="round-result-screen" hidden></section>
   <section class="result-screen" id="result-screen" hidden></section>
 </div>
 
@@ -448,14 +566,9 @@
   <div class="player-detail-body" id="player-detail-body"></div>
 </div>
 
-<div class="death-overlay" id="death-overlay" hidden>
-  <div class="death-card" role="alert">
-    <h2>你已死亡</h2>
-    <p>你已出局。若持有烤鱼，仍可在出招区使用「吃鱼」复活（须在其他存活玩家全部提交前完成）；否则可以继续观战，等待本局最终结果。</p>
-    <button class="btn ghost" id="death-dismiss" type="button">继续观战</button>
-  </div>
-</div>
-
+<script src="/arena/ink.js"></script>
+<script src="/game_ui.js"></script>
+<script src="/choice_filters.js"></script>
 <script>
 (function () {
   "use strict";
@@ -465,7 +578,7 @@
     playing: "游戏进行", finished: "游戏结束", closed: "已关闭"
   };
   var snap = null;
-  var draft = { skillId: null, targets: [], amount: null, params: {}, useSelfDamage: false, turn: null, playerId: null };
+  var draft = { skillId: null, targets: [], params: Object.create(null), useSelfDamage: false, turn: null, playerId: null };
   var lastStageKey = null;
   var lastEventsKey = "";
   var lastResultScreenKey = null;
@@ -473,9 +586,15 @@
   var roundContinueBusy = false;
   var resourcesExpanded = false;
   var selectedPlayerId = null;
-  var deathAlertShown = false;
+  var removeTable, tableKey;
   var busy = false;
-
+  var buffChoiceId = null;
+  var buffAnswerBusy = false;
+  var skillPanelOpen = false;
+  var skillQuery = "";
+  var skillActiveIndex = -1;
+  var skillDetailOpen = false;
+  var SKILL_TYPE_ORDER = ["购买基础资源", "伤害", "其他"];
   var $ = function (id) { return document.getElementById(id); };
 
   function esc(value) {
@@ -531,30 +650,142 @@
     return names[resource] || resource;
   }
 
-  function visibleParamKeys(skill) {
-    var cost = (skill && skill.cost) || {};
-    var result = [];
-    Object.keys(cost.param_costs || {}).forEach(function (key) {
-      if (cost.param_costs[key] === cost.amount_resource) { return; }
-      result.push(key);
-    });
-    return result;
-  }
-
   function skillsForPlayer(data, player) {
     var skills = (data.state && data.state.skills) || [];
+    var buffId = player && player.buff ? player.buff.buff_id : null;
+    skills = skills.filter(function (item) {
+      if (item.skill_id.indexOf("buff:") !== 0) { return true; }
+      return buffId && item.skill_id.indexOf("buff:" + buffId + ":") === 0 &&
+        item.action_usable !== false;
+    });
     if (!player || player.alive) { return skills; }
     return skills.filter(function (item) { return !!item.usable_when_dead; });
   }
 
-  function resetDraftForTurn() {
-    draft.skillId = null;
+  function nameHtml(name, title, nameClass) {
+    var main = nameClass ? '<span class="' + nameClass + '">' + esc(name) + '</span>' : esc(name);
+    if (!title) { return main; }
+    return '<span class="buff-character">' + main +
+      '<small class="buff-title">' + esc(title) + '</small></span>';
+  }
+
+  function pickerListHtml(config, query, filters) {
+    var keyword = query.trim();
+    var tokens = keyword.toLowerCase().split(/\s+/).filter(Boolean);
+    var groups = new Map();
+    var matched = 0;
+    (config.groupOrder || []).forEach(function (group) { groups.set(group, []); });
+    config.items.forEach(function (item) {
+      if (!filters.matches(item)) { return; }
+      var text = [item.name, item.title, item.id, item.group, item.searchText || item.description].join(" ").toLowerCase();
+      if (!tokens.every(function (token) { return text.indexOf(token) !== -1; })) { return; }
+      if (!groups.has(item.group)) { groups.set(item.group, []); }
+      groups.get(item.group).push(item);
+      matched++;
+    });
+    $("picker-count").textContent = matched + " / " + config.items.length + " 个" + config.label;
+    var html = "";
+    groups.forEach(function (items, group) {
+      if (!items.length) { return; }
+      html += '<div class="skill-group" data-skill-type="' + esc(group) + '">' +
+        '<div class="skill-group-title">' + esc(group) +
+        '<span class="skill-group-count">' + items.length + '</span></div>' +
+        '<div class="skill-group-grid">' + items.map(function (item) {
+          var selected = item.id === config.selectedId;
+          return '<button type="button" class="skill-option' + (selected ? " selected" : "") +
+            '" role="option" aria-selected="' + (selected ? "true" : "false") +
+            '" ' + config.idAttr + '="' + esc(item.id) + '" title="' + esc(item.description || item.name) + '">' +
+            nameHtml(item.name, item.title, "skill-option-name") +
+            (selected ? '<span class="skill-option-check" aria-hidden="true">✓</span>' : '') +
+            '</button>';
+        }).join("") + '</div></div>';
+    });
+    return html || '<div class="skill-empty">没有匹配的' + esc(config.label) + '，请调整搜索或筛选条件。</div>';
+  }
+
+  function skillDetailRowsHtml(rows) {
+    return rows.map(function (row) {
+      return '<div class="detail-row"><span class="k">' + esc(row.label) + '</span><span class="v">' + esc(row.value) + '</span></div>';
+    }).join("");
+  }
+
+  function skillCostRows(skill) {
+    var cost = skill.cost || {};
+    var rows = [];
+    var fixed = cost.fixed || {};
+    Object.keys(fixed).forEach(function (resource) {
+      rows.push({ label: "固定消耗", value: resourceLabel(resource) + " × " + fixed[resource] });
+    });
+    var specs = cost.param_specs;
+    Object.keys(cost.param_costs).forEach(function (key) {
+      var spec = specs[key];
+      var limits = spec.minimum === 0 ? "可不消耗" : "至少 " + spec.minimum;
+      if (spec.maximum != null) { limits = spec.minimum + "～" + spec.maximum; }
+      rows.push({ label: spec.label, value: resourceLabel(cost.param_costs[key]) + "（" + limits + "）" });
+    });
+    return rows;
+  }
+
+  function skillTargetRows(skill) {
+    var rule = skill.target_rule || {};
+    var rows = [];
+    if (rule.max_targets === 0) {
+      rows.push({ label: "目标", value: "无需选择目标" });
+      return rows;
+    }
+    var minimum = rule.min_targets || 0;
+    var count = minimum ? "至少 " + minimum + " 人" : "可留空";
+    if (rule.max_targets != null) {
+      count = minimum === rule.max_targets ? minimum + " 人" : minimum + "～" + rule.max_targets + " 人";
+    }
+    rows.push({ label: "目标数量", value: count });
+    var scopes = [];
+    if (rule.allow_self) { scopes.push("自己"); }
+    if (rule.allow_others) { scopes.push("其他存活玩家"); }
+    if (scopes.length) {
+      rows.push({ label: "可选范围", value: scopes.join("、") });
+    }
+    if (rule.default_all_others) {
+      rows.push({ label: "默认目标", value: "未选择时默认所有其他存活玩家" });
+    }
+    return rows;
+  }
+
+  function skillDetailHtml(skill) {
+    var costRows = skillCostRows(skill);
+    var targetRows = skillTargetRows(skill);
+    return '<div class="skill-detail-tags">' +
+        '<span class="skill-trigger-type">' + esc(skill.skill_type || "其他") + '</span>' +
+        (skill.usable_when_dead ? '<span class="skill-detail-tag">死亡时可用</span>' : '') +
+        (skill.supports_self_damage ? '<span class="skill-detail-tag">可使用自伤</span>' : '') +
+      '</div>' +
+      (skill.description ? '<p class="skill-detail-desc">' + esc(skill.description) + '</p>' : '') +
+      '<div class="detail-subtitle">消耗</div>' +
+      (costRows.length ? skillDetailRowsHtml(costRows) : '<div class="hint">无资源消耗。</div>') +
+      '<div class="detail-subtitle">目标</div>' +
+      skillDetailRowsHtml(targetRows);
+  }
+
+  function selectActionSkill(skillId) {
+    draft.skillId = skillId;
     draft.targets = [];
-    draft.amount = null;
-    draft.params = {};
+    draft.params = Object.create(null);
     draft.useSelfDamage = false;
+  }
+
+  function resetPicker() {
+    skillPanelOpen = false;
+    skillQuery = "";
+    skillActiveIndex = -1;
+    skillDetailOpen = false;
+  }
+
+  function resetDraftForTurn() {
+    selectActionSkill(null);
     draft.turn = snap && snap.state ? snap.state.turn : null;
     draft.playerId = snap ? snap.player_id : null;
+    buffChoiceId = null;
+    resetPicker();
   }
 
   // ------------------------------------------------------------------
@@ -604,11 +835,14 @@
         var meta = "";
         if (sp) {
           tags += sp.alive ? '<span class="tag alive">存活</span>' : '<span class="tag dead">死亡</span>';
-          meta = "生命 " + sp.hp + "/" + sp.max_hp + " · 复活 " + (sp.revive_count || 0);
+          meta = ClapUI.health(sp) + " · 复活 " + (sp.revive_count || 0);
+          if (sp.buff && sp.buff.character) {
+            meta += " · " + nameHtml(sp.buff.character, sp.buff.title);
+          }
         }
         return '<div class="seat' + (pid === selectedPlayerId ? " active" : "") + '" data-player-id="' + esc(pid) +
           '" role="button" tabindex="0" title="点击查看玩家详情"><div class="seat-top"><span class="seat-id">' + esc(pid) + '</span>' + tags + '</div>' +
-          (meta ? '<div class="seat-meta">' + esc(meta) + '</div>' : '') + '</div>';
+          (meta ? '<div class="seat-meta">' + meta + '</div>' : '') + '</div>';
       }).join("");
     }
 
@@ -619,7 +853,7 @@
     } else {
       pbox.innerHTML = plugins.map(function (p) {
         var skills = (p.skills || []).map(function (s) {
-          return s.name + "（" + s.skill_id + " · " + s.skill_type + "）";
+          return s.name + "（" + s.skill_type + "）";
         }).join("、");
         return '<div class="plugin"><strong>' + esc(p.name) + '</strong>' +
           (p.description ? '<p>' + esc(p.description) + '</p>' : '') +
@@ -650,12 +884,13 @@
   function renderStage(data) {
     var stage = $("stage");
     var phase = data.phase || "idle";
+    if (phase !== "playing") { resetPicker(); }
     if (phase === "idle") {
       stage.innerHTML = '<div class="hero-empty"><h2>先在右上角输入服务端地址并连接</h2>' +
         '<p>这是一个三人称视角的回合制对战界面：你只会看到自己的出招确认；其他玩家是否已经出招不会公开，所有人都提交后服务端一次性结算。</p>' +
         '<ol class="steps"><li><strong>连接</strong>服务端会为每位玩家分配或校验名字，人数达到 N 后进入准备阶段。</li>' +
-        '<li><strong>准备</strong>所有玩家点击“准备”后游戏开始；插件与技能由服务端下发。</li>' +
-        '<li><strong>出招</strong>选择技能、目标、数量与是否使用自伤，等待服务端统一结算。</li></ol></div>';
+        '<li><strong>准备</strong>所有玩家点击“准备”后游戏开始。</li>' +
+        '<li><strong>出招</strong>选择技能，按提示选择目标和资源用量。使用伤害类技能时可勾选“使用自伤”。</li></ol></div>';
       return;
     }
     if (phase === "lobby" || phase === "ready") {
@@ -663,6 +898,11 @@
       return;
     }
     if (phase === "time_zero") {
+      var buff = data.state && data.state.buff;
+      if (buff && buff.active) {
+        renderBuffSelection(stage, data);
+        return;
+      }
       stage.innerHTML = '<div class="waiting"><h2>第 0 回合 · 特殊时间状态</h2>' +
         '<p>游戏已经宣布开始，但第 0 回合是特殊时间状态：此时不接收出招、不结算。' +
         '稍后将进入第 1 回合，出招从第 1 回合正式开始。</p></div>';
@@ -685,9 +925,9 @@
     var total = data.max_players || 0;
     var count = (data.players || []).length;
     var ready = data.ready_sent;
-    var html = '<div class="waiting"><h2>' + (data.phase === "ready" ? "所有玩家已到齐，准备开始" : "等待更多玩家加入") + '</h2>';
+    var html = '<div class="waiting"><h2>' + (data.phase === "ready" ? "准备开局" : "等待更多玩家加入") + '</h2>';
     if (data.phase === "ready") {
-      html += '<p>本局共 ' + total + ' 名玩家。所有玩家都准备后，服务端会宣布游戏开始。</p>' +
+      html += '<p>当前 ' + count + ' 名玩家。' + (count < 2 ? '等待另一名玩家加入。' : '全员准备后开局。') + '</p>' +
         '<div class="ready-row">' +
         (ready ? '<span class="ready-state">你已准备，等待其他玩家……</span>'
                : '<button class="btn mint" id="ready-btn" type="button">准备</button><span class="ready-state">点击“准备”告知服务端你已就绪。</span>') +
@@ -701,10 +941,126 @@
     if (readyBtn) { readyBtn.addEventListener("click", sendReady); }
   }
 
+  // ------------------------------------------------------------------
+  // buff 选择与回合外询问
+  // ------------------------------------------------------------------
+  function buffSkillsHtml(display) {
+    return '<div class="buff-card">' + nameHtml(display.character, display.title, "buff-header") +
+      (display.attributes_text ? '<div class="hint">' + esc(display.attributes_text) + '</div>' : '') +
+      buffSkillListHtml(display) + '</div>';
+  }
+
+  function buffSkillListHtml(display) {
+    var html = '<div class="buff-skills">';
+    (display.skills || []).forEach(function (skill) {
+      html += '<details class="buff-skill" open><summary>' +
+        (skill.tag ? '<span class="buff-tag">' + esc(skill.tag) + '</span>' : '') +
+        '<span class="buff-name">' + esc(skill.name) +
+        '</span></summary><div class="buff-desc">' + esc(skill.description || "") +
+        '</div></details>';
+    });
+    return html + '</div>';
+  }
+
+  function buffDetailHtml(option) {
+    var attributes = Object.entries(option.attributes || {}).map(function (entry) {
+      return { label: entry[0], value: entry[1] };
+    });
+    return skillDetailRowsHtml(attributes) + buffSkillListHtml(option);
+  }
+
+  function renderBuffSelection(stage, data) {
+    var buff = (data.state && data.state.buff) || {};
+    var options = buff.options || [];
+    var meId = data.player_id;
+    var current = buff.current_player;
+    var assigned = buff.assignments || {};
+    var players = (data.state && data.state.players) || [];
+    var html = '<div class="play-head"><h2>选择你的 buff</h2>' +
+      '<span class="hint">你的身份：<strong>' + esc(meId) + '</strong></span>' +
+      '<span class="buff-current">当前由 <strong>' + esc(current || "?") + '</strong> 选择' +
+      (current === meId ? '（你）' : '') + '</span></div>' +
+      '<div class="play-body action-form"><div class="hint">选择顺序：' +
+      esc((buff.order || []).join(" → ")) + '</div>';
+    var chosen = "";
+    players.forEach(function (p) {
+      var bid = assigned[p.id];
+      if (!bid) { return; }
+      var pv = (buff.players || {})[p.id] || p.buff;
+      var label = pv ? nameHtml(pv.character, pv.title) : "未知角色";
+      chosen += '<div class="buff-chosen-item"><strong>' + esc(p.id) +
+        '</strong> 已选择：' + label + '</div>';
+    });
+    if (chosen) { html += '<div class="buff-chosen">' + chosen + '</div>'; }
+    if (current !== meId || !options.length) {
+      buffChoiceId = null;
+      var message = options.length ? '等待玩家 ' + esc(current || "?") + ' 选择 buff……' : '没有可选 buff。';
+      stage.innerHTML = html + '<div class="pending-box">' + message + '</div></div>';
+      return;
+    }
+
+    var selected = options.find(function (item) { return item.buff_id === buffChoiceId; }) || options[0];
+    buffChoiceId = selected.buff_id;
+    var skills = (selected.skills || []).map(function (skill) {
+      return skill.tag ? "【" + skill.tag + "】" + skill.name : skill.name;
+    });
+    var summary = [selected.attributes_text].concat(skills).filter(Boolean).join(" · ");
+    stage.innerHTML = html + '<div class="form-row skill-row" id="picker-row"></div>' +
+      '<div class="skill-desc">' + esc(summary) + '</div>' +
+      '<div class="buff-confirm">' +
+        '<button class="btn mint" id="buff-confirm-btn" type="button">确认选择</button>' +
+        '<span class="hint">每个角色只能选一次，确认后轮到下一位玩家。</span></div></div>';
+    renderPicker({
+      label: "buff", detailTitle: "buff 详情", idAttr: "data-buff-id",
+      placeholder: "搜索角色、称号、属性或技能…",
+      items: options.map(buffChoice),
+      selectedId: buffChoiceId,
+      detailHtml: buffDetailHtml(selected),
+      onSelect: function (id) { buffChoiceId = id; }
+    });
+    $("buff-confirm-btn").addEventListener("click", chooseBuff);
+  }
+
+  function renderBuffQuestion(data) {
+    ClapUI.question($("buff-question"), data.connected && data.buff_question, data.player_id, answerBuff);
+  }
+
+  async function chooseBuff() {
+    if (busy || !snap) { return; }
+    if (!buffChoiceId) { setBanner("请选择一个 buff。", false); return; }
+    busy = true;
+    try {
+      snap = await api("/api/buff_choose", { buff_id: buffChoiceId });
+      buffChoiceId = null;
+      lastStageKey = null;
+      setBanner("");
+    } catch (err) {
+      setBanner(err.message, false);
+    } finally {
+      busy = false;
+      await refresh(true);
+    }
+  }
+
+  async function answerBuff(answer) {
+    if (buffAnswerBusy || !snap) return;
+    buffAnswerBusy = true;
+    try {
+      snap = await api("/api/buff_answer", answer);
+      setBanner("");
+    } catch (err) {
+      setBanner(err.message, false);
+    } finally {
+      buffAnswerBusy = false;
+      await refresh(true);
+    }
+  }
+
   function renderPlaying(stage, data) {
     var st = data.state || {};
     var player = me();
     var alive = player && player.alive;
+    var skills = player ? skillsForPlayer(data, player) : [];
     var submitted = data.action_submitted;
     var html = '<div class="play-head"><h2>第 ' + esc(st.turn) + ' 回合</h2>' +
       '<span class="hint">你的身份：<strong>' + esc(data.player_id) + '</strong></span>' +
@@ -712,7 +1068,7 @@
 
     if (!player) {
       html += '<div class="empty">等待服务端状态……</div>';
-    } else if (!alive && !skillsForPlayer(data, player).length) {
+    } else if (!alive && !skills.length) {
       html += '<div class="dead-box">你已死亡，等待本局结束。其他玩家继续出招，结算前不会显示他们是否已经提交。</div>';
     } else if (!alive && submitted) {
       html += '<div class="pending-box">' + (data.action_confirmed ? "出招已提交，等待其他玩家……" : "正在提交出招……") +
@@ -724,34 +1080,22 @@
       if (!alive) {
         html += '<div class="dead-box">你已死亡；若持有烤鱼，可在下方使用「吃鱼」尝试复活。</div>';
       }
-      html += '<form class="action-form" id="action-form" autocomplete="off">' + buildFormHtml(data, st, player) + '</form>';
+      html += '<form class="action-form" id="action-form" autocomplete="off">' + buildFormHtml(data, st, skills) + '</form>';
     }
-    html += buildResultHtml(data);
+    if (data.last_result) html += '<details><summary>上回合战报</summary>' + buildResultHtml(data) + '</details>';
     html += '</div>';
     stage.innerHTML = html;
-
-    if (player && !submitted) { bindActionForm(data); }
+    if (player && !submitted && skills.length) { bindActionForm(skills); }
+    else { resetPicker(); }
   }
 
-  function buildFormHtml(data, st, player) {
-    var skills = skillsForPlayer(data, player);
+  function buildFormHtml(data, st, skills) {
     if (!skills.length) { return '<div class="empty">服务端未提供可用技能。</div>'; }
-    if (!draft.skillId || !skillById(draft.skillId) ||
-        !skills.some(function (item) { return item.skill_id === draft.skillId; })) {
-      draft.skillId = skills[0].skill_id;
-      draft.targets = [];
-      draft.amount = null;
-      draft.params = {};
-      draft.useSelfDamage = false;
+    if (!skills.some(function (item) { return item.skill_id === draft.skillId; })) {
+      selectActionSkill(skills[0].skill_id);
     }
     var skill = skillById(draft.skillId);
-    var options = skills.map(function (item) {
-      return '<option value="' + esc(item.skill_id) + '"' + (item.skill_id === draft.skillId ? " selected" : "") + '>' +
-        esc(item.name) + '（' + esc(item.skill_id) + ' · ' + esc(item.skill_type) + '）</option>';
-    }).join("");
-
-    var html = '<div class="form-row"><span class="row-label">技能</span>' +
-      '<select id="skill-select">' + options + '</select></div>' +
+    var html = '<div class="form-row skill-row" id="picker-row"></div>' +
       '<div class="skill-desc" id="skill-desc">' + esc(skill.description || "") + '</div>';
 
     var rule = skill.target_rule || {};
@@ -766,37 +1110,21 @@
         return '<label><input type="checkbox" class="target-check" value="' + esc(p.id) + '"' + checked + '> ' + esc(p.id) + '</label>';
       }).join("") || '<span class="hint">没有可选目标。</span>';
       var hint = rule.default_all_others
-        ? "留空时默认选择所有其他存活玩家"
+        ? "可多选，留空时默认选择所有其他存活玩家。"
         : (rule.max_targets === 1 ? "请选择 1 个目标" : (rule.min_targets > 0 ? "至少选择 " + rule.min_targets + " 个目标" : "可留空"));
       html += '<div class="form-row"><span class="row-label">目标</span><div class="targets" id="targets-box">' + targetHtml + '</div></div>' +
         '<div class="hint" id="target-hint">' + esc(hint) + '</div>';
     }
 
-    var cost = skill.cost || {};
-    if (cost.amount_resource) {
-      var min = cost.amount_minimum || 0;
-      if (draft.amount == null) { draft.amount = min; }
-      var resName = resourceLabel(cost.amount_resource);
-      html += '<div class="form-row"><span class="row-label">数量</span><label class="inline">' + esc(resName) +
-        ' <input id="amount-input" type="number" min="' + min + '" value="' + esc(draft.amount) + '"></label></div>';
-    } else {
-      draft.amount = 0;
+    if (Object.keys(skill.cost.param_specs).length) {
+      html += '<div class="form-row" id="skill-params"></div>';
     }
-
-    visibleParamKeys(skill).forEach(function (key) {
-      if (!draft.params) { draft.params = {}; }
-      if (draft.params[key] == null) { draft.params[key] = 0; }
-      var paramResource = (cost.param_costs || {})[key];
-      html += '<div class="form-row"><span class="row-label">' + esc(resourceLabel(paramResource)) + '</span>' +
-        '<label class="inline">数量 <input class="param-input" data-param="' + esc(key) +
-        '" type="number" min="0" value="' + esc(draft.params[key]) + '"></label></div>';
-    });
 
     var canSelf = skill.supports_self_damage || skill.skill_type === "伤害";
     if (canSelf) {
       html += '<div class="form-row"><span class="row-label">自伤</span><label class="inline">' +
         '<input id="self-check" type="checkbox"' + (draft.useSelfDamage ? " checked" : "") + '> 使用自伤</label>' +
-        '<span class="hint" id="self-hint">勾选后本技能改为对施放者自身结算；所选目标仅用于反转转移判定。</span></div>';
+        '<span class="hint" id="self-hint">' + esc(SELF_DAMAGE_HINT) + '</span></div>';
     } else {
       draft.useSelfDamage = false;
     }
@@ -806,20 +1134,271 @@
     return html;
   }
 
-  function bindActionForm(data) {
-    var select = $("skill-select");
-    var form = $("action-form");
-    if (!form) { return; }
-    if (select) {
-      select.addEventListener("change", function () {
-        draft.skillId = select.value;
-        draft.targets = [];
-        draft.amount = null;
-        draft.params = {};
-        draft.useSelfDamage = false;
-        renderStage(snap);
+  function syncSkillPanel() {
+    var panel = $("skill-panel");
+    var trigger = $("skill-trigger");
+    if (panel) { panel.hidden = !skillPanelOpen; }
+    if (trigger) { trigger.setAttribute("aria-expanded", skillPanelOpen ? "true" : "false"); }
+  }
+
+  function closeSkillPicker(refocus) {
+    skillPanelOpen = false;
+    skillQuery = "";
+    skillActiveIndex = -1;
+    syncSkillPanel();
+    if (refocus) {
+      var trigger = $("skill-trigger");
+      if (trigger) { trigger.focus({ preventScroll: true }); }
+    }
+  }
+
+  function positionSkillPanel() {
+    var panel = $("skill-panel");
+    var trigger = $("skill-trigger");
+    if (!panel || !trigger || panel.hidden) { return; }
+    var rect = trigger.getBoundingClientRect();
+    var width = Math.min(560, Math.max(280, document.documentElement.clientWidth - 24));
+    var left = Math.min(rect.left, window.innerWidth - width - 12);
+    left = Math.max(12, left);
+    var below = window.innerHeight - rect.bottom - 16;
+    var above = rect.top - 16;
+    var openAbove = below < 290 && above > below;
+    var maxHeight = Math.min(460, Math.max(235, openAbove ? above : below));
+    panel.style.width = width + "px";
+    panel.style.left = Math.round(left) + "px";
+    panel.style.top = openAbove ? "auto" : Math.round(rect.bottom + 8) + "px";
+    panel.style.bottom = openAbove ? Math.round(window.innerHeight - rect.top + 8) + "px" : "auto";
+    panel.style.maxHeight = Math.round(maxHeight) + "px";
+  }
+
+  function setSkillDetailOpen(open) {
+    skillDetailOpen = !!open;
+    var drawer = $("skill-detail-drawer");
+    var toggle = $("skill-detail-toggle");
+    if (drawer) {
+      drawer.classList.toggle("open", skillDetailOpen);
+      drawer.setAttribute("aria-hidden", skillDetailOpen ? "false" : "true");
+    }
+    if (toggle) { toggle.setAttribute("aria-expanded", skillDetailOpen ? "true" : "false"); }
+    if (skillDetailOpen) { positionSkillDetailDrawer(); }
+  }
+
+  function positionSkillDetailDrawer() {
+    var drawer = $("skill-detail-drawer");
+    var control = $("skill-control");
+    if (!drawer || !control) { return; }
+    var rect = control.getBoundingClientRect();
+    var gap = 10;
+    var viewportW = document.documentElement.clientWidth || window.innerWidth;
+    var viewportH = window.innerHeight;
+    var availRight = viewportW - rect.right - gap - 12;
+    var left, top, width;
+    if (availRight >= 280) {
+      // 右侧空间足够：紧贴选择框右侧浮出，选择框本身不移动、不缩放
+      left = rect.right + gap;
+      width = Math.min(340, availRight);
+      top = Math.max(12, rect.top);
+    } else {
+      // 右侧空间不足：在控件下方展开，同样不改动选择框
+      width = Math.min(340, viewportW - 24);
+      left = Math.max(12, Math.min(rect.left, viewportW - width - 12));
+      top = rect.bottom + 8;
+    }
+    var maxHeight = Math.min(460, viewportH - top - 16);
+    if (maxHeight < 180) {
+      top = Math.max(12, viewportH - 460 - 12);
+      maxHeight = Math.min(460, viewportH - top - 16);
+    }
+    drawer.style.width = Math.round(width) + "px";
+    drawer.style.left = Math.round(left) + "px";
+    drawer.style.top = Math.round(top) + "px";
+    drawer.style.maxHeight = Math.round(Math.max(160, maxHeight)) + "px";
+  }
+
+  // buff 选择和出招分属不同阶段，同一时刻只挂载一个选择器。
+  function pickerHtml(config) {
+    var item = config.items.find(function (choice) { return choice.id === config.selectedId; });
+    var title = esc(config.detailTitle);
+    var label = esc(config.label);
+    return '<span class="row-label">' + label + '</span><div class="skill-picker" id="skill-picker">' +
+      '<div class="skill-control" id="skill-control">' +
+        '<button type="button" class="skill-trigger" id="skill-trigger" aria-haspopup="listbox" aria-expanded="' +
+          (skillPanelOpen ? "true" : "false") + '" aria-controls="skill-panel">' +
+          '<span class="skill-trigger-main">' + nameHtml(item.name, item.title, "skill-trigger-name") +
+          '<span class="skill-trigger-type">' + esc(item.group) + '</span></span>' +
+          '<span class="skill-trigger-caret" aria-hidden="true">▾</span>' +
+        '</button>' +
+        '<button type="button" class="skill-detail-toggle" id="skill-detail-toggle" aria-controls="skill-detail-drawer" aria-expanded="' +
+          (skillDetailOpen ? "true" : "false") + '" aria-label="查看' + title + '" title="查看' + title + '">' +
+          '<span class="skill-detail-label">详情</span>' +
+        '</button>' +
+      '</div>' +
+      '<div class="skill-panel" id="skill-panel"' + (skillPanelOpen ? "" : " hidden") + '>' +
+        '<div class="skill-search">' +
+          '<svg class="skill-search-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
+            '<circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"></circle>' +
+            '<line x1="15.5" y1="15.5" x2="21" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line>' +
+          '</svg>' +
+          '<input id="skill-search-input" type="text" placeholder="' + esc(config.placeholder) + '" value="' + esc(skillQuery) +
+            '" autocomplete="off" spellcheck="false" aria-label="搜索' + label + '" aria-controls="skill-list">' +
+        '</div>' +
+        '<div class="skill-list" id="skill-list" role="listbox" aria-label="' + label + '列表"></div>' +
+        '<div class="skill-panel-foot"><span>↑↓ 选择 · Enter 确认 · Esc 关闭</span>' +
+          '<span id="picker-count" aria-live="polite"></span></div>' +
+      '</div>' +
+      '<div class="skill-detail-drawer' + (skillDetailOpen ? " open" : "") + '" id="skill-detail-drawer" role="region" aria-label="' + title + '" aria-hidden="' +
+        (skillDetailOpen ? "false" : "true") + '"><div class="skill-detail-inner">' +
+        '<div class="skill-detail-head">' +
+          '<div><div class="skill-detail-eyebrow">' + title + '</div>' +
+          nameHtml(item.name, item.title, "skill-detail-title") + '</div>' +
+          '<button type="button" class="skill-detail-close" id="skill-detail-close" aria-label="关闭' + title + '" title="关闭">×</button>' +
+        '</div><div class="skill-detail-body">' + config.detailHtml + '</div>' +
+      '</div></div></div>';
+  }
+
+  function renderPicker(config) {
+    $("picker-row").innerHTML = pickerHtml(config);
+    var trigger = $("skill-trigger");
+    var searchInput = $("skill-search-input");
+    var list = $("skill-list");
+    var filters = createChoiceFilters(config.items, {}, refreshSkillList);
+    list.before(filters.bar);
+
+    function refreshSkillList() {
+      list.innerHTML = pickerListHtml(config, skillQuery, filters);
+      list.scrollTop = 0;
+      skillActiveIndex = -1;
+    }
+
+    function moveSkillActive(delta) {
+      if (!list) { return; }
+      var options = Array.prototype.slice.call(list.querySelectorAll(".skill-option"));
+      if (!options.length) { return; }
+      if (skillActiveIndex < 0 && delta < 0) { skillActiveIndex = 0; }
+      skillActiveIndex = (skillActiveIndex + delta + options.length) % options.length;
+      options.forEach(function (option, index) {
+        option.classList.toggle("is-active", index === skillActiveIndex);
+      });
+      if (options[skillActiveIndex].scrollIntoView) {
+        options[skillActiveIndex].scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function selectOption(option) {
+      config.onSelect(option.getAttribute(config.idAttr));
+      closeSkillPicker(false);
+      if (snap) { renderStage(snap); }
+      var nextTrigger = $("skill-trigger");
+      if (nextTrigger) { nextTrigger.focus({ preventScroll: true }); }
+    }
+
+    trigger.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (skillPanelOpen) { closeSkillPicker(false); return; }
+      if (skillDetailOpen) { setSkillDetailOpen(false); }
+      skillPanelOpen = true;
+      skillQuery = "";
+      skillActiveIndex = -1;
+      syncSkillPanel();
+      filters.reset();
+      refreshSkillList();
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus({ preventScroll: true });
+      }
+      positionSkillPanel();
+    });
+
+    if (searchInput) {
+      searchInput.addEventListener("input", function () {
+        skillQuery = searchInput.value;
+        refreshSkillList();
+      });
+      searchInput.addEventListener("keydown", function (event) {
+        if (event.isComposing) { return; }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSkillPicker(true);
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          moveSkillActive(event.key === "ArrowDown" ? 1 : -1);
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          var options = list ? list.querySelectorAll(".skill-option") : [];
+          var target = skillActiveIndex >= 0 && options[skillActiveIndex] ? options[skillActiveIndex] : options[0];
+          if (target) { selectOption(target); }
+        }
       });
     }
+
+    if (list) {
+      list.addEventListener("click", function (event) {
+        var target = event.target && event.target.closest ? event.target.closest(".skill-option") : null;
+        if (!target) { return; }
+        selectOption(target);
+      });
+      list.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSkillPicker(true);
+        }
+      });
+    }
+
+    if (skillPanelOpen) {
+      refreshSkillList();
+      positionSkillPanel();
+      if (searchInput && (document.activeElement === document.body || !document.activeElement)) {
+        searchInput.focus({ preventScroll: true });
+      }
+    }
+
+    var detailToggle = $("skill-detail-toggle");
+    var detailDrawer = $("skill-detail-drawer");
+    var detailClose = $("skill-detail-close");
+    if (detailToggle) {
+      detailToggle.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (skillDetailOpen) {
+          setSkillDetailOpen(false);
+          detailToggle.focus({ preventScroll: true });
+          return;
+        }
+        if (skillPanelOpen) { closeSkillPicker(false); }
+        setSkillDetailOpen(true);
+      });
+    }
+    if (detailClose) {
+      detailClose.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSkillDetailOpen(false);
+        var toggle = $("skill-detail-toggle");
+        if (toggle) { toggle.focus({ preventScroll: true }); }
+      });
+    }
+    if (detailDrawer) {
+      detailDrawer.addEventListener("click", function (event) { event.stopPropagation(); });
+    }
+    if (skillDetailOpen) { positionSkillDetailDrawer(); }
+  }
+
+  function bindActionForm(skills) {
+    var form = $("action-form");
+    if (!form) { return; }
+    renderPicker({
+      label: "技能", detailTitle: "出招详情", idAttr: "data-skill-id",
+      placeholder: "搜索技能名称、类型或描述…",
+      groupOrder: SKILL_TYPE_ORDER,
+      items: skills.map(skillChoice),
+      selectedId: draft.skillId,
+      detailHtml: skillDetailHtml(skillById(draft.skillId)),
+      onSelect: selectActionSkill
+    });
     var checks = document.querySelectorAll(".target-check");
     Array.prototype.forEach.call(checks, function (checkbox) {
       checkbox.addEventListener("change", function () {
@@ -831,31 +1410,14 @@
         }
       });
     });
-    var amountInput = $("amount-input");
-    if (amountInput) {
-      amountInput.addEventListener("input", function () {
-        var parsed = parseInt(amountInput.value, 10);
-        draft.amount = isNaN(parsed) ? null : parsed;
-      });
+    var paramsBox = $("skill-params");
+    if (paramsBox) {
+      appendSkillParamInputs(paramsBox, skillById(draft.skillId), draft.params);
     }
-    var paramInputs = document.querySelectorAll(".param-input");
-    Array.prototype.forEach.call(paramInputs, function (input) {
-      input.addEventListener("input", function () {
-        var parsed = parseInt(input.value, 10);
-        if (!draft.params) { draft.params = {}; }
-        draft.params[input.getAttribute("data-param")] = isNaN(parsed) ? 0 : parsed;
-      });
-    });
     var selfCheck = $("self-check");
     if (selfCheck) {
       selfCheck.addEventListener("change", function () {
         draft.useSelfDamage = selfCheck.checked;
-        var hint = $("target-hint");
-        if (hint) {
-          hint.textContent = draft.useSelfDamage
-            ? "已勾选“使用自伤”：技能改为对施放者自身结算，所选目标仅用于反转转移判定。"
-            : "目标数量与默认规则按技能原规则执行。";
-        }
       });
     }
     form.addEventListener("submit", function (event) {
@@ -873,15 +1435,6 @@
     stage.innerHTML = html;
   }
 
-  function actionParamsText(action) {
-    var params = (action && action.params) || {};
-    var pieces = [];
-    Object.keys(params).forEach(function (key) {
-      if (params[key]) { pieces.push(resourceLabel(key) + " " + params[key]); }
-    });
-    return pieces.length ? " · " + pieces.join("、") : "";
-  }
-
   function buildResultHtml(data) {
     var lr = data.last_result;
     if (!lr) { return ""; }
@@ -894,8 +1447,8 @@
         var a = actions[pid];
         var targets = (a.targets || []).length ? " → " + esc(a.targets.join(", ")) : "";
         var selfText = a.use_self_damage ? " · 使用自伤" : "";
-        return '<li><strong>' + esc(pid) + '</strong>：' + esc(a.name) + '（' + esc(a.skill_id) + '）' +
-          targets + ' · 数量 ' + esc(a.amount) + esc(actionParamsText(a)) + selfText + '</li>';
+        return '<li><strong>' + esc(pid) + '</strong>：' + esc(a.name || "未知技能") +
+          targets + esc(skillParamsText(skillById(a.skill_id), a.params)) + selfText + '</li>';
       }).join("") + '</ul></div>';
     }
     var fd = r.final_damage || {};
@@ -925,64 +1478,25 @@
   }
 
   // ------------------------------------------------------------------
-  // 生命值面板、资源板块、总结果页面与显著提示
-  // ------------------------------------------------------------------
-  function pipsHtml(hp, maxHp) {
-    var max = Math.max(0, parseInt(maxHp, 10) || 0);
-    var cur = Math.max(0, parseInt(hp, 10) || 0);
-    if (!max) { return '<span class="hint">—</span>'; }
-    var html = "";
-    for (var i = 0; i < max; i++) {
-      html += '<span class="pip' + (i < cur ? " filled" : "") + '"></span>';
-    }
-    return html;
-  }
-
   function renderLife(data) {
-    var statePlayers = data.state && data.state.players ? data.state.players : null;
-    var mePlayer = findPlayer(data);
-    var meBox = $("life-me");
-    if (mePlayer) {
-      meBox.className = "life-me" + (mePlayer.alive ? "" : " dead");
-      $("life-me-pips").innerHTML = pipsHtml(mePlayer.hp, mePlayer.max_hp);
-      $("life-me-num").textContent = mePlayer.alive
-        ? mePlayer.hp + " / " + mePlayer.max_hp
-        : "已死亡（0 / " + mePlayer.max_hp + "）";
-    } else {
-      meBox.className = "life-me";
-      $("life-me-pips").innerHTML = "";
-      $("life-me-num").textContent = "—";
-    }
-    $("life-hint").textContent = statePlayers ? "" : "等待对局开始后显示生命值";
-    var box = $("life-all");
-    if (!statePlayers) {
-      var ids = data.players || [];
-      if (!ids.length) {
-        box.innerHTML = '<span class="hint">尚未连接服务端。</span>';
-        return;
-      }
-      box.innerHTML = ids.map(function (pid) {
-        var mine = pid === data.player_id;
-        return '<div class="life-player' + (mine ? " me" : "") + '"><span class="id">' +
-          esc(pid) + '</span>' + (mine ? '<span class="me-tag">你</span>' : '') +
-          '<span class="num">等待开始</span></div>';
-      }).join("");
+    var panel = $("life-panel");
+    panel.hidden = data.phase !== "playing";
+    var key = panel.hidden ? null : JSON.stringify([data.player_id, data.match_number, data.state.players]);
+    if (key === tableKey) return;
+    tableKey = key;
+    if (removeTable) removeTable();
+    if (panel.hidden) {
+      panel.replaceChildren();
       return;
     }
-    box.innerHTML = statePlayers.map(function (p) {
-      var mine = p.id === data.player_id;
-      var cls = "life-player" + (mine ? " me" : "") + (p.alive ? "" : " dead");
-      return '<div class="' + cls + '"><span class="id">' + esc(p.id) + '</span>' +
-        (mine ? '<span class="me-tag">你</span>' : '') +
-        '<span class="pips">' + pipsHtml(p.hp, p.max_hp) + '</span>' +
-        '<span class="num">' + (p.alive ? esc(p.hp) + " / " + esc(p.max_hp) : "死亡") + '</span></div>';
-    }).join("");
+    removeTable = ClapUI.table(panel, data.state.players, data.player_id);
   }
 
   var RESOURCE_ORDER = [
     ["knives", "刀"], ["electricity", "电"], ["fish", "鱼"],
     ["ice_fish", "冰鱼"], ["roast_fish", "烤鱼"], ["wormhole", "虫洞"],
-    ["black_hole", "黑洞"], ["quasar", "类星体"]
+    ["black_hole", "黑洞"], ["quasar", "类星体"], ["water", "水"],
+    ["blade", "飞刃"], ["placed_blade", "飞刃（已布置）"]
   ];
 
   function renderResources(data) {
@@ -1069,6 +1583,9 @@
         '<div class="detail-row"><span class="k">复活次数</span><span class="v">' + esc(sp.revive_count || 0) + '</span></div>' +
         '<div class="detail-subtitle">资源（数量为 0 的不显示）</div>' +
         playerDetailResourcesHtml(data, sp);
+      if (sp.buff && sp.buff.display) {
+        html += '<div class="detail-subtitle">buff</div>' + buffSkillsHtml(sp.buff.display);
+      }
     } else {
       var readyText = "";
       if (data.phase === "ready" || data.phase === "lobby") {
@@ -1108,57 +1625,21 @@
     var box = $("round-result-screen");
     var rr = data.round_result;
     if (!rr) { box.hidden = true; box.innerHTML = ""; return; }
-    var key = JSON.stringify(rr);
+    var key = JSON.stringify([rr.match_number, rr.turn]);
     if (key === lastRoundScreenKey && !box.hidden) {
       updateRoundCountdown(data);
       return;
     }
     lastRoundScreenKey = key;
-    var r = rr.result || {};
-    var actions = r.actions || {};
-    var actionIds = Object.keys(actions);
-    var actionHtml = actionIds.length ? '<div><strong>出招</strong><ul>' + actionIds.map(function (pid) {
-      var a = actions[pid];
-      var targets = (a.targets || []).length ? " → " + esc(a.targets.join(", ")) : "";
-      var selfText = a.use_self_damage ? " · 使用自伤" : "";
-      return '<li><strong>' + esc(pid) + '</strong>：' + esc(a.name) + '（' + esc(a.skill_id) + '）' +
-        targets + ' · 数量 ' + esc(a.amount) + esc(actionParamsText(a)) + selfText + '</li>';
-    }).join("") + '</ul></div>' : '<div class="hint">本回合无出招记录。</div>';
-
-    var fd = r.final_damage || {};
-    var fs = r.final_segments || {};
-    var hl = r.hp_loss || {};
-    var damageIds = Object.keys(fd).filter(function (pid) {
-      return fd[pid] || (fs[pid] || []).length || hl[pid];
-    });
-    var damageHtml = damageIds.length ? '<div class="damage-grid">' + damageIds.map(function (pid) {
-      var segs = fs[pid] || [];
-      return '<div class="damage-cell"><strong>' + esc(pid) + '</strong> 最终伤害 ' + esc(fd[pid]) +
-        '<div class="mono">伤害段 [' + esc(segs.join(", ")) + '] · 生命流失 ' + esc(hl[pid] || 0) + '</div></div>';
-    }).join("") + '</div>' : '<p class="hint">本回合没有玩家受到伤害。</p>';
-
-    var deaths = r.deaths || [];
-    var summary = "死亡：" + (deaths.length ? esc(deaths.join(", ")) : "无");
-    if (rr.game_over) {
-      summary += "｜本局结束：" + (rr.winner ? "胜者 " + esc(rr.winner) : "无胜者");
-    }
-    var logs = r.logs || [];
-    var logsHtml = logs.length
-      ? '<details class="logs"><summary>查看本回合完整日志（' + logs.length + ' 条）</summary><pre>' +
-        esc(logs.join("\n")) + '</pre></details>'
-      : "";
-
-    box.innerHTML =
-      '<h2 class="round-title">第 ' + esc(rr.turn) + ' 回合结算结果</h2>' +
-      '<p class="round-sub">本回合所有玩家已提交出招并完成结算。请查看结果后点击“继续”；' +
-      '若不操作，<strong>60 秒</strong>后会自动进入下一界面。</p>' +
-      actionHtml + damageHtml +
-      '<p class="hint" style="margin-top:10px">' + summary + '</p>' + logsHtml +
-      '<div class="round-footer">' +
+    if (removeTable) removeTable();
+    tableKey = null;
+    box.innerHTML = '<div id="round-table" aria-label="本回合出招与受击"></div>' +
+      '<div class="round-footer"><strong>第 ' + esc(rr.turn) + ' 回合</strong>' +
       '<span class="round-countdown" id="round-countdown"></span>' +
-      '<button class="btn mint continue-btn" id="round-continue-btn" type="button">继续</button>' +
-      '</div>';
-    box.hidden = false;
+      '<button class="btn mint continue-btn" id="round-continue-btn" type="button">继续</button></div>' +
+      '<details class="logs"><summary>本回合战报</summary><pre>' + esc(rr.result.logs.join("\n")) + '</pre></details>';
+    removeTable = ClapUI.table($("round-table"), rr.state.players, data.player_id, {round:rr});
+    box.scrollIntoView({block:"nearest"});
     var btn = $("round-continue-btn");
     if (btn) { btn.addEventListener("click", function () { continueRoundResult(false); }); }
     updateRoundCountdown(data);
@@ -1178,7 +1659,6 @@
       lastStageKey = null;
       lastResultScreenKey = null;
       lastEventsKey = "";
-      $("death-overlay").hidden = true;
       await refresh(true);
     } catch (err) {
       setBanner(err.message, false);
@@ -1227,7 +1707,7 @@
       return '<tr>' + (mine ? '<td><strong>' + esc(p.id) + '</strong> <span class="seat-me">你</span></td>'
         : '<td><strong>' + esc(p.id) + '</strong></td>') +
         '<td>' + (p.alive ? '<span class="tag alive">存活</span>' : '<span class="tag dead">死亡</span>') + '</td>' +
-        '<td class="mono">' + esc(p.hp) + ' / ' + esc(p.max_hp) + '</td>' +
+        '<td>' + ClapUI.health(p) + '</td>' +
         '<td>' + esc(resources) + '</td></tr>';
     }).join("");
 
@@ -1237,7 +1717,7 @@
       var actionTexts = Object.keys(r.actions || {}).map(function (pid) {
         var a = r.actions[pid];
         var target = (a.targets || []).length ? "→" + a.targets.join(",") : "";
-        return pid + " " + (a.name || a.skill_id) + target + (a.use_self_damage ? "（自伤）" : "");
+        return pid + " " + (a.name || "未知技能") + target + (a.use_self_damage ? "（自伤）" : "");
       });
       var deaths = r.deaths || [];
       return '<details class="result-round"><summary>第 ' + esc(record.turn) + ' 回合 · ' +
@@ -1270,8 +1750,6 @@
       lastStageKey = null;
       lastResultScreenKey = null;
       lastEventsKey = "";
-      deathAlertShown = false;
-      $("death-overlay").hidden = true;
       await refresh(true);
     } catch (err) {
       setBanner(err.message, false);
@@ -1281,37 +1759,8 @@
     }
   }
 
-  function updateDeathAlert(data) {
-    var overlay = $("death-overlay");
-    var player = findPlayer(data);
-    var playing = data.phase === "playing";
-    // 本回合结算结果界面优先显示；死亡/胜利界面在它之后显示。
-    if (data.show_round_result_screen) {
-      overlay.hidden = true;
-      return;
-    }
-    if (data.show_result_screen) {
-      overlay.hidden = true;
-      deathAlertShown = false;
-      return;
-    }
-    if (!playing) {
-      overlay.hidden = true;
-      deathAlertShown = false;
-      return;
-    }
-    if (player && player.alive) {
-      deathAlertShown = false;
-      overlay.hidden = true;
-      return;
-    }
-    if (player && !player.alive && !deathAlertShown) {
-      deathAlertShown = true;
-      overlay.hidden = false;
-    }
-  }
-
   function stageKey(data) {
+    var buff = data.state && data.state.buff;
     return JSON.stringify([
       data.phase, data.connected, data.player_id, data.ready_sent,
       data.ready_players, data.players, data.action_submitted, data.action_confirmed,
@@ -1319,6 +1768,7 @@
       data.state && data.state.turn,
       data.state && data.state.alive_players,
       data.state && data.state.players,
+      buff ? [buff.active, buff.index, buff.current_player, buff.taken_buff_ids, buff.assignments] : null,
       data.state && data.state.winner,
       data.server
     ]);
@@ -1363,6 +1813,7 @@
           continueRoundResult(true);
         }
       } else {
+        if (roundScreen.childElementCount && removeTable) removeTable();
         lastRoundScreenKey = null;
         roundScreen.innerHTML = "";
         if (showResult) {
@@ -1380,7 +1831,8 @@
           }
         }
       }
-      updateDeathAlert(data);
+      renderBuffQuestion(data);
+      ClapUI.departures(data);
 
       if (showRound || showResult) {
         setBanner("");
@@ -1413,6 +1865,7 @@
       lastStageKey = null;
       lastEventsKey = "";
       selectedPlayerId = null;
+      tableKey = null;
       resetDraftForTurn();
       setBanner("");
     } catch (err) {
@@ -1431,6 +1884,7 @@
       renderPlayerDetail({});
       lastStageKey = null;
       lastEventsKey = "";
+      tableKey = null;
       resetDraftForTurn();
       await refresh(true);
     } catch (err) { setBanner(err.message, false); }
@@ -1455,15 +1909,10 @@
     var button = $("action-submit");
     if (button) { button.disabled = true; }
     try {
-      var params = {};
-      visibleParamKeys(skill).forEach(function (key) {
-        params[key] = (draft.params && draft.params[key]) || 0;
-      });
       var payload = {
         skill_id: draft.skillId,
         targets: draft.targets.slice(),
-        amount: skill.cost && skill.cost.amount_resource ? (draft.amount == null ? skill.cost.amount_minimum : draft.amount) : 0,
-        params: params,
+        params: draft.params,
         use_self_damage: !!(draft.useSelfDamage && (skill.supports_self_damage || skill.skill_type === "伤害"))
       };
       snap = await api("/api/action", payload);
@@ -1484,8 +1933,12 @@
     resourcesExpanded = !resourcesExpanded;
     renderResources(snap || {});
   });
-  $("death-dismiss").addEventListener("click", function () {
-    $("death-overlay").hidden = true;
+  $("life-panel").addEventListener("click", function (event) {
+    var seat = event.target.closest(".cg-seat");
+    if (seat) {
+      event.stopPropagation();
+      togglePlayerDetail(seat.dataset.id);
+    }
   });
   $("players-box").addEventListener("click", function (event) {
     var target = event.target;
@@ -1510,14 +1963,41 @@
     closePlayerDetail();
   });
   document.addEventListener("click", function (event) {
-    if (!selectedPlayerId) { return; }
     var target = event.target;
+    if (skillPanelOpen && !(target && target.closest && target.closest("#skill-picker"))) {
+      closeSkillPicker(false);
+    }
+    if (skillDetailOpen && !(target && target.closest && target.closest("#skill-detail-drawer")) &&
+        !(target && target.closest && target.closest("#skill-detail-toggle"))) {
+      setSkillDetailOpen(false);
+    }
+    if (!selectedPlayerId) { return; }
     if (target && target.closest && target.closest("#player-detail")) { return; }
     closePlayerDetail();
   });
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape") { closePlayerDetail(); }
+    if (event.key !== "Escape") { return; }
+    if (skillPanelOpen) {
+      closeSkillPicker(true);
+    } else if (skillDetailOpen) {
+      setSkillDetailOpen(false);
+      var detailToggle = $("skill-detail-toggle");
+      if (detailToggle) { detailToggle.focus({ preventScroll: true }); }
+    }
+    closePlayerDetail();
   });
+  window.addEventListener("resize", function () {
+    if (skillPanelOpen) { positionSkillPanel(); }
+    if (skillDetailOpen) { positionSkillDetailDrawer(); }
+  });
+  window.addEventListener("scroll", function (event) {
+    if (!skillPanelOpen && !skillDetailOpen) { return; }
+    var target = event.target;
+    if (target && target.closest && target.closest("#skill-panel")) { return; }
+    if (target && target.closest && target.closest("#skill-detail-drawer")) { return; }
+    if (skillPanelOpen) { positionSkillPanel(); }
+    if (skillDetailOpen) { positionSkillDetailDrawer(); }
+  }, true);
 
   async function init() {
     try {

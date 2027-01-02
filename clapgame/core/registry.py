@@ -75,6 +75,12 @@ class SkillRegistry:
             raise UnknownSkillError(f"未注册的技能: {skill_id}")
         return self._skills[canonical]
 
+    def display_name(self, skill_id: str) -> str:
+        """供界面和结算日志使用，兼容插件生成的未注册攻击来源。"""
+        if skill_id not in self:
+            return "未知技能"
+        return self.resolve(skill_id).metadata.name
+
     def canonical_id(self, skill_id: str) -> str:
         canonical = self._lookup.get(skill_id)
         if canonical is None:

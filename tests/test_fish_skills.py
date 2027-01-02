@@ -31,7 +31,7 @@ class FishSkillTests(unittest.TestCase):
     def test_freeze_converts_fish_to_ice_fish(self):
         engine = make_engine(("A", "B"), {"A": {"fish": 2}})
 
-        engine.submit("A", "冰冻", amount=2)
+        engine.submit("A", "冰冻", params={"fish": 2})
         engine.submit("B", "买刀")
         engine.resolve_turn()
 
@@ -48,7 +48,7 @@ class FishSkillTests(unittest.TestCase):
 
         engine2 = make_engine(("A", "B"))
         with self.assertRaises(InvalidActionError):
-            engine2.submit("A", "冰冻", amount=0)
+            engine2.submit("A", "冰冻", params={"fish": 0})
 
     def test_roast_converts_fish_to_roast_fish_and_ice_fish_to_fish(self):
         engine = make_engine(
@@ -70,11 +70,11 @@ class FishSkillTests(unittest.TestCase):
         with self.assertRaises(InvalidActionError):
             engine.submit("A", "烤鱼")
 
-    def test_roast_requires_enough_fish_for_requested_amount(self):
+    def test_roast_requires_enough_fish(self):
         engine = make_engine(("A", "B"))
 
         with self.assertRaises(InsufficientResourceError):
-            engine.submit("A", "烤鱼", amount=1)
+            engine.submit("A", "烤鱼", params={"fish": 1})
 
     def test_roast_requires_enough_ice_fish(self):
         engine = make_engine(("A", "B"), {"A": {"fish": 1}})
@@ -102,8 +102,7 @@ class KillMixedResourcesTests(unittest.TestCase):
             "A",
             "杀",
             targets=["B"],
-            amount=2,
-            params={"fish": 1, "ice_fish": 1, "roast_fish": 1},
+            params={"knives": 2, "fish": 1, "ice_fish": 1, "roast_fish": 1},
         )
         engine.submit("B", "买刀")
         result = engine.resolve_turn()
@@ -128,8 +127,8 @@ class KillMixedResourcesTests(unittest.TestCase):
         )
 
         engine.submit("A", "杀", targets=["B", "C"], params={"ice_fish": 1})
-        engine.submit("B", "防御", amount=0)
-        engine.submit("C", "杀", targets=["A"], amount=2)
+        engine.submit("B", "防御", params={"electricity": 0})
+        engine.submit("C", "杀", targets=["A"], params={"knives": 2})
         result = engine.resolve_turn()
 
         # A→B：B 有防御系数，冰鱼攻击值为 2 + 1 = 3；B 的 2 点防御后
@@ -159,10 +158,9 @@ class KillMixedResourcesTests(unittest.TestCase):
             "A",
             "杀",
             targets=["B"],
-            amount=1,
-            params={"fish": 1, "ice_fish": 1},
+            params={"knives": 1, "fish": 1, "ice_fish": 1},
         )
-        engine.submit("B", "防御", amount=0)  # 2 点防御系数
+        engine.submit("B", "防御", params={"electricity": 0})  # 2 点防御系数
         result = engine.resolve_turn()
 
         # 刀 1 + 鱼 1 + 冰鱼 3（B 有防御系数）= 5，仍是 1 段；
@@ -194,7 +192,7 @@ class KillMixedResourcesTests(unittest.TestCase):
         )
 
         engine.submit("A", "杀", targets=["B", "C"], params={"ice_fish": 1})
-        engine.submit("B", "防御", amount=0)  # 2 点防御系数，也获得冰鱼加成
+        engine.submit("B", "防御", params={"electricity": 0})  # 2 点防御系数，也获得冰鱼加成
         engine.submit("C", "买刀")
         result = engine.resolve_turn()
 
@@ -334,7 +332,7 @@ class EatFishTests(unittest.TestCase):
         )
 
         engine.submit("A", "买刀")
-        engine.submit("B", "杀", targets=["A"], amount=1)
+        engine.submit("B", "杀", targets=["A"], params={"knives": 1})
         engine.submit("C", "买刀")
         engine.resolve_turn()
         self.assertFalse(engine.players["A"].alive)
@@ -370,7 +368,7 @@ class ReviveTests(unittest.TestCase):
         engine.players["A"].revive_count = 1
 
         engine.submit("A", "买刀")
-        engine.submit("B", "杀", targets=["A"], amount=1)
+        engine.submit("B", "杀", targets=["A"], params={"knives": 1})
         result = engine.resolve_turn()
 
         self.assertTrue(engine.players["A"].alive)
@@ -402,7 +400,7 @@ class ReviveTests(unittest.TestCase):
 
         engine.on(EventPhase.REVIVE, modify)
         engine.submit("A", "买刀")
-        engine.submit("B", "杀", targets=["A"], amount=1)
+        engine.submit("B", "杀", targets=["A"], params={"knives": 1})
         engine.resolve_turn()
 
         self.assertEqual(seen, [("A", "dying")])
@@ -423,7 +421,7 @@ class ReviveTests(unittest.TestCase):
 
         engine.on(EventPhase.REVIVE, cancel)
         engine.submit("A", "买刀")
-        engine.submit("B", "杀", targets=["A"], amount=1)
+        engine.submit("B", "杀", targets=["A"], params={"knives": 1})
         result = engine.resolve_turn()
 
         self.assertFalse(engine.players["A"].alive)

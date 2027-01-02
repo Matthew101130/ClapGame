@@ -7,6 +7,7 @@
 <style>
   :root { color-scheme: light; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0; padding: 24px; font-family: system-ui, "Microsoft YaHei", sans-serif;
     background: #f5f6f8; color: #1f2328; line-height: 1.5;
@@ -28,7 +29,16 @@
   button:disabled { opacity: .5; cursor: not-allowed; }
   button.secondary { background: #fff; color: #1f6feb; }
   .toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
-  .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+  .player label.inline { margin: 0; }
+  .player select { width: 100%; min-width: 0; }
+  .choice-filters { display: flex; flex-wrap: wrap; gap: 5px; font-size: 12px; }
+  .choice-filters select, .choice-filters button {
+    padding: 4px 5px; border-radius: 5px; border: 1px solid #d0d7de;
+    color: #57606a; background: #fff;
+  }
+  .choice-filters select { width: auto; flex: 1 1 72px; }
+  .choice-filters .filtered, .choice-filters button:enabled { color: #0969da; border-color: #0969da; }
   .player {
     border: 1px solid #d0d7de; border-radius: 8px; padding: 12px;
     display: flex; flex-direction: column; gap: 8px;
@@ -56,7 +66,26 @@
   .history-item h3 { margin: 0 0 6px; font-size: 15px; }
   .history-item pre { margin: 0; white-space: pre-wrap; font-size: 12px; background: #f6f8fa; padding: 8px; border-radius: 6px; }
   .summary { font-size: 13px; margin-bottom: 6px; }
+  .buff-card { border: 1px solid #d0d7de; border-radius: 8px; padding: 10px; background: #f6f8fa; font-size: 13px; }
+  .buff-header { display: grid; width: fit-content; max-width: 100%; font-size: 15px; font-weight: 600; }
+  .buff-title { padding-left: 1.4em; text-align: right; color: #656b72; font-size: 11px; font-weight: 400; }
+  @supports (appearance: base-select) {
+    #buff-select-box, #buff-select-box::picker(select) { appearance: base-select; }
+    #buff-select-box > button { color: inherit; }
+    #buff-select-box option { padding: 5px 8px; }
+    #buff-detail .buff-header { display: none; }
+  }
+  .buff-skills { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .buff-skill { border: 1px solid #d0d7de; border-radius: 6px; padding: 6px 8px; background: #fff; }
+  .buff-skill .tag { display: inline-block; font-size: 12px; padding: 1px 6px; border-radius: 999px; background: #ddf4ff; color: #0969da; margin-right: 6px; }
+  .buff-skill .name { font-weight: 600; }
+  .buff-skill .desc { margin-top: 3px; color: #57606a; }
+  .player.choosing { border-color: #1f6feb; }
+  #buff-confirm { display: block; margin-inline: auto; }
+  .buff-card { overflow-wrap: anywhere; }
+  #buff-question { position: sticky; top: 0; z-index: 10; background: #102833; }
 </style>
+<link rel="stylesheet" href="/game_ui.css">
 </head>
 <body>
 <header>
@@ -69,11 +98,20 @@
   <label>玩家数量 <input id="player-count" type="number" min="1" max="20" value="3"></label>
   <label>初始刀数 <input id="starting-knives" type="number" min="0" max="99" value="0"></label>
   <label>初始电数 <input id="starting-electricity" type="number" min="0" max="99" value="0"></label>
-  <label><input id="use-plugin" type="checkbox"> 启用示例插件（冥想/火球）</label>
-  <button id="new-game">开始新游戏</button>
+  <label><input id="use-plugin" type="checkbox"> 启用魔力技能（冥想、火球）</label>
+  <label><input id="use-buffs-plugin" type="checkbox"> 启用角色技能（buff）</label>
+  <button id="new-game" disabled>开始新游戏</button>
 </section>
 
 <div id="error" class="error" hidden></div>
+
+<section id="buff-select" hidden>
+  <h2>选择 buff</h2>
+  <div class="toolbar"><span id="buff-order" class="meta"></span></div>
+  <div id="buff-players" class="players"></div>
+</section>
+
+<div id="buff-question" aria-live="polite" hidden></div>
 
 <section id="game" hidden>
   <div class="toolbar">
@@ -86,11 +124,14 @@
   <div id="history"></div>
 </section>
 
+<script src="/choice_filters.js"></script>
+<script src="/game_ui.js"></script>
 <script>
 (function () {
   "use strict";
 
-  var state = { data: null, drafts: {}, expanded: {} };
+  var state = { data: null, drafts: {}, expanded: {}, resolving: null };
+  var supportsRichSelect = CSS.supports("appearance", "base-select");
   var $ = function (id) { return document.getElementById(id); };
 
   function showError(message) {
@@ -100,16 +141,44 @@
     box.textContent = message;
   }
 
-  async function api(path, payload) {
+  async function updateGame(path, payload) {
+    var sessionId = state.data && state.data.session_id;
     var options = { method: payload === undefined ? "GET" : "POST", headers: {} };
     if (payload !== undefined) {
+      if (sessionId) { payload.session_id = sessionId; }
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(payload);
     }
-    var resp = await fetch(path, options);
-    var data = await resp.json();
-    if (!resp.ok) { throw new Error(data.error || ("请求失败: " + resp.status)); }
-    return data;
+    try {
+      var resp = await fetch(path, options);
+      var body = await resp.json();
+      // 请求发出后已换局，旧响应（包括轮询和报错）不得覆盖当前页面。
+      if (state.data && state.data.session_id !== sessionId) { return; }
+      var conflict = resp.status === 409;
+      if (!resp.ok && !conflict) { throw new Error(body.error || ("请求失败: " + resp.status)); }
+      var data = conflict ? body.state : body;
+      if (data.session_id !== sessionId) {
+        state.drafts = {};
+        state.expanded = {};
+        state.resolving = null;
+      } else if (data.revision < state.data.revision) {
+        return;
+      } else if (path === "/api/state" && data.revision === state.data.revision) {
+        // 倒计时变化时保留已勾选的目标。
+        if (data.buff && data.buff.question) { renderBuffQuestion(data.buff.question); }
+        return;
+      } else if (data.turn > state.data.turn && state.data.turn > 0) {
+        state.drafts = {};
+      } else if (path === "/api/submit") {
+        delete state.drafts[payload.player_id];
+      }
+      state.data = data;
+      var switching = path !== "/api/new" && $("new-game").disabled;
+      showError(conflict && !switching ? body.error : "");
+      render();
+    } catch (err) {
+      if (!state.data || state.data.session_id === sessionId) { showError(err.message); }
+    }
   }
 
   function getSkill(skillId) {
@@ -120,23 +189,14 @@
     return null;
   }
 
-  function resourceLabel(resource) {
-    var names = (state.data && state.data.resource_names) || {};
-    return names[resource] || resource;
-  }
-
-  function visibleParamKeys(skill) {
-    var cost = skill.cost || {};
-    var result = [];
-    Object.keys(cost.param_costs || {}).forEach(function (key) {
-      if (cost.param_costs[key] === cost.amount_resource) { return; }
-      result.push(key);
-    });
-    return result;
-  }
-
   function playerSkills(player) {
     var skills = state.data ? state.data.skills : [];
+    var buffId = player.buff ? player.buff.buff_id : null;
+    skills = skills.filter(function (item) {
+      if (item.skill_id.indexOf("buff:") !== 0) { return true; }
+      return buffId && item.skill_id.indexOf("buff:" + buffId + ":") === 0 &&
+        item.action_usable !== false;
+    });
     if (player.alive) { return skills; }
     return skills.filter(function (item) { return !!item.usable_when_dead; });
   }
@@ -145,32 +205,25 @@
     draft.skillId = skill ? skill.skill_id : "";
     draft.targets = [];
     draft.useSelfDamage = false;
-    draft.amount = skill && skill.cost.amount_resource ? skill.cost.amount_minimum : 0;
-    draft.params = {};
-    if (skill) {
-      visibleParamKeys(skill).forEach(function (key) { draft.params[key] = 0; });
-    }
-  }
-
-  function defaultDraft(player) {
-    var skills = playerSkills(player);
-    if (!skills.length) { return { skillId: "", targets: [], amount: 0, params: {}, useSelfDamage: false }; }
-    var draft = { skillId: "", targets: [], amount: 0, params: {}, useSelfDamage: false };
-    resetDraftForSkill(draft, skills[0]);
-    return draft;
-  }
-
-  function getDraft(player) {
-    if (!state.drafts[player.id]) { state.drafts[player.id] = defaultDraft(player); }
-    return state.drafts[player.id];
+    draft.params = Object.create(null);
   }
 
   function render() {
     var data = state.data;
     if (!data) { return; }
-    $("game").hidden = false;
+    var buff = data.buff;
+    var selecting = !!(buff && buff.active);
+    $("buff-select").hidden = !selecting;
+    $("game").hidden = selecting;
+    renderBuffQuestion(buff ? buff.question : null);
+    if (selecting) {
+      $("players").replaceChildren();
+      renderBuffSelection(buff);
+      return;
+    }
+    $("buff-players").replaceChildren();
     $("turn-number").textContent = String(data.turn);
-    $("resolve").disabled = !data.can_resolve;
+    $("resolve").disabled = !!state.resolving || !data.can_resolve;
 
     var winnerBox = $("winner");
     if (data.winner) {
@@ -200,16 +253,28 @@
     });
   }
 
-  function renderPlayer(player) {
+  function choiceSelect(label, choices) {
+    var select = document.createElement("select");
+    select.setAttribute("aria-label", label);
+    choices.forEach(function (item) {
+      var option = new Option(item.name, item.id);
+      if (item.title && supportsRichSelect) {
+        option.replaceChildren(buffHeader(item.name, item.title));
+      }
+      select.add(option);
+    });
+    return select;
+  }
+
+  function playerCard(player, status, badgeClass) {
     var card = document.createElement("div");
     card.className = "player" + (player.alive ? "" : " dead");
 
     var title = document.createElement("h3");
     title.textContent = player.id;
     var badge = document.createElement("span");
-    var isWinner = state.data.winner === player.id;
-    badge.className = "badge" + (isWinner ? " win" : (player.alive ? "" : " dead"));
-    badge.textContent = isWinner ? "胜利" : (player.alive ? "存活" : "死亡");
+    badge.className = "badge" + badgeClass;
+    badge.textContent = status;
     title.appendChild(badge);
     card.appendChild(title);
 
@@ -218,6 +283,17 @@
     meta.textContent = "生命 " + player.hp + "/" + player.max_hp +
       " · 复活次数 " + (player.revive_count || 0);
     card.appendChild(meta);
+
+    if (player.buff && player.buff.display) {
+      card.appendChild(renderBuffCard(player.buff.display));
+    }
+    return card;
+  }
+
+  function renderPlayer(player) {
+    var isWinner = state.data.winner === player.id;
+    var status = isWinner ? "胜利" : (player.alive ? "存活" : "死亡");
+    var card = playerCard(player, status, isWinner ? " win" : (player.alive ? "" : " dead"));
 
     var expanded = !!state.expanded[player.id];
     var resourceToggle = document.createElement("button");
@@ -274,21 +350,20 @@
       return card;
     }
 
-    var draft = getDraft(player);
-    var skill = getSkill(draft.skillId);
-    if (!skill || !availableSkills.some(function (item) { return item.skill_id === draft.skillId; })) {
-      skill = availableSkills[0];
-      resetDraftForSkill(draft, skill);
+    var draft = state.drafts[player.id] || { filters: {} };
+    state.drafts[player.id] = draft;
+    var choices = availableSkills.map(skillChoice);
+    var filters = createChoiceFilters(choices, draft.filters, render);
+    var visible = choices.filter(filters.matches);
+    if (!visible.some(function (item) { return item.id === draft.skillId; })) {
+      resetDraftForSkill(draft, getSkill(visible[0].id));
     }
-
-    var select = document.createElement("select");
-    availableSkills.forEach(function (item) {
-      var option = document.createElement("option");
-      option.value = item.skill_id;
-      option.textContent = item.name + " (" + item.skill_id + " · " + item.skill_type + ")";
-      if (item.skill_id === skill.skill_id) { option.selected = true; }
-      select.appendChild(option);
-    });
+    var skill = getSkill(draft.skillId);
+    card.appendChild(filters.bar);
+    var select = choiceSelect("选择技能", visible.map(function (item) {
+      return { name: item.name + "（" + item.group + "）", id: item.id };
+    }));
+    select.value = skill.skill_id;
     select.addEventListener("change", function () {
       var next = getSkill(select.value);
       resetDraftForSkill(draft, next);
@@ -326,7 +401,7 @@
 
       var selfHint = document.createElement("div");
       selfHint.className = "hint";
-      selfHint.textContent = "勾选后，本技能改为对施放者自身造成自伤；所选目标仅用于反转转移判定。";
+      selfHint.textContent = SELF_DAMAGE_HINT;
       card.appendChild(selfHint);
     }
 
@@ -365,10 +440,8 @@
 
       var targetHint = document.createElement("div");
       targetHint.className = "hint";
-      if (canSelfDamage && draft.useSelfDamage) {
-        targetHint.textContent = "已勾选“使用自伤”：技能改为对施放者自身结算，所选目标仅用于反转转移判定（目标使用“反转”时由该目标承受）。";
-      } else if (rule.default_all_others) {
-        targetHint.textContent = "不勾选时默认选择所有其他存活玩家（至少 " + rule.min_targets + " 个目标）。";
+      if (rule.default_all_others) {
+        targetHint.textContent = "可多选，留空时默认选择所有其他存活玩家。";
       } else if (rule.max_targets === 1) {
         targetHint.textContent = "请选择 1 个目标。";
       } else if (rule.min_targets > 0) {
@@ -379,124 +452,67 @@
       card.appendChild(targetHint);
     }
 
-    if (skill.cost.amount_resource) {
-      var amountLabel = document.createElement("label");
-      amountLabel.style.margin = "0";
-      var resourceName = resourceLabel(skill.cost.amount_resource);
-      amountLabel.appendChild(document.createTextNode("数量（" + resourceName + "） "));
-      var amountInput = document.createElement("input");
-      amountInput.type = "number";
-      amountInput.min = String(skill.cost.amount_minimum);
-      amountInput.value = String(draft.amount);
-      amountInput.addEventListener("change", function () {
-        draft.amount = parseInt(amountInput.value, 10) || 0;
-      });
-      amountLabel.appendChild(amountInput);
-      card.appendChild(amountLabel);
-    }
-
-    visibleParamKeys(skill).forEach(function (key) {
-      if (!draft.params) { draft.params = {}; }
-      if (draft.params[key] == null) { draft.params[key] = 0; }
-      var paramLabel = document.createElement("label");
-      paramLabel.style.margin = "0";
-      var paramResource = skill.cost.param_costs[key];
-      paramLabel.appendChild(document.createTextNode(resourceLabel(paramResource) + "数量 "));
-      var paramInput = document.createElement("input");
-      paramInput.type = "number";
-      paramInput.min = "0";
-      paramInput.value = String(draft.params[key]);
-      paramInput.addEventListener("change", function () {
-        draft.params[key] = parseInt(paramInput.value, 10) || 0;
-      });
-      paramLabel.appendChild(paramInput);
-      card.appendChild(paramLabel);
-    });
+    appendSkillParamInputs(card, skill, draft.params);
 
     var submit = document.createElement("button");
     submit.textContent = "提交出招";
-    submit.addEventListener("click", function () { submitAction(player.id); });
+    submit.addEventListener("click", function () {
+      for (var input of card.querySelectorAll(".param-input")) {
+        if (!input.reportValidity()) { return; }
+      }
+      submitAction(player.id);
+    });
     card.appendChild(submit);
 
     return card;
   }
 
-  function paramsText(params) {
-    var pieces = [];
-    Object.keys(params || {}).forEach(function (key) {
-      if (params[key]) { pieces.push(resourceLabel(key) + " " + params[key]); }
-    });
-    return pieces.length ? " · " + pieces.join("、") : "";
-  }
-
   function pendingText(action) {
-    var text = action.name + " (" + action.skill_id + ")";
+    var text = action.name || "未知技能";
     if (action.use_self_damage || action.self_damage) { text += " · 使用自伤"; }
     if (action.targets.length) { text += " → " + action.targets.join(", "); }
-    if (action.amount) { text += " · 数量 " + action.amount; }
-    text += paramsText(action.params);
+    text += skillParamsText(getSkill(action.skill_id), action.params);
     return text;
   }
 
-  async function submitAction(playerId) {
-    try {
-      var draft = state.drafts[playerId];
-      var skill = getSkill(draft.skillId);
-      var amount = skill && skill.cost.amount_resource ? draft.amount : 0;
-      var params = {};
-      if (skill) {
-        visibleParamKeys(skill).forEach(function (key) {
-          params[key] = (draft.params && draft.params[key]) || 0;
-        });
-      }
-      var data = await api("/api/submit", {
-        player_id: playerId,
-        skill_id: draft.skillId,
-        targets: draft.targets.slice(),
-        amount: amount,
-        params: params,
-        use_self_damage: !!(skill && skill.skill_type === "伤害" && draft.useSelfDamage)
-      });
-      delete state.drafts[playerId];
-      state.data = data;
-      showError("");
-      render();
-    } catch (err) { showError(err.message); }
+  function submitAction(playerId) {
+    var draft = state.drafts[playerId];
+    var skill = getSkill(draft.skillId);
+    updateGame("/api/submit", {
+      player_id: playerId,
+      skill_id: draft.skillId,
+      targets: draft.targets.slice(),
+      params: draft.params,
+      use_self_damage: !!(skill && skill.skill_type === "伤害" && draft.useSelfDamage)
+    });
   }
 
-  async function cancelAction(playerId) {
-    try {
-      var data = await api("/api/cancel", { player_id: playerId });
-      state.data = data;
-      showError("");
-      render();
-    } catch (err) { showError(err.message); }
+  function cancelAction(playerId) {
+    updateGame("/api/cancel", { player_id: playerId });
   }
 
   async function resolveTurn() {
-    try {
-      var data = await api("/api/resolve", {});
-      state.drafts = {};
-      state.data = data;
-      showError("");
-      render();
-    } catch (err) { showError(err.message); }
+    if (state.resolving) { return; }
+    var sessionId = state.data.session_id;
+    state.resolving = sessionId;
+    $("resolve").disabled = true;
+    await updateGame("/api/resolve", {});
+    if (state.resolving === sessionId) {
+      state.resolving = null;
+      $("resolve").disabled = !state.data.can_resolve;
+    }
   }
 
   async function newGame() {
-    try {
-      var data = await api("/api/new", {
-        player_count: parseInt($("player-count").value, 10) || 3,
-        starting_knives: parseInt($("starting-knives").value, 10) || 0,
-        starting_electricity: parseInt($("starting-electricity").value, 10) || 0,
-        use_example_plugin: $("use-plugin").checked
-      });
-      state.drafts = {};
-      state.expanded = {};
-      state.data = data;
-      showError("");
-      render();
-    } catch (err) { showError(err.message); }
+    $("new-game").disabled = true;
+    await updateGame("/api/new", {
+      player_count: parseInt($("player-count").value, 10) || 3,
+      starting_knives: parseInt($("starting-knives").value, 10) || 0,
+      starting_electricity: parseInt($("starting-electricity").value, 10) || 0,
+      use_example_plugin: $("use-plugin").checked,
+      use_buffs_plugin: $("use-buffs-plugin").checked
+    });
+    $("new-game").disabled = false;
   }
 
   function renderHistory(result) {
@@ -535,11 +551,131 @@
   $("new-game").addEventListener("click", newGame);
   $("resolve").addEventListener("click", resolveTurn);
 
-  api("/api/state").then(function (data) {
-    state.data = data;
-    render();
-  }).catch(function (err) {
-    showError(err.message);
+  function buffHeader(character, title) {
+    var header = document.createElement("span");
+    header.className = "buff-header";
+    header.textContent = character;
+    if (title) {
+      var subtitle = document.createElement("small");
+      subtitle.className = "buff-title";
+      subtitle.textContent = title;
+      header.appendChild(subtitle);
+    }
+    return header;
+  }
+
+  function renderBuffCard(display) {
+    var card = document.createElement("div");
+    card.className = "buff-card";
+    card.appendChild(buffHeader(display.character, display.title));
+    if (display.attributes_text) {
+      var attributes = document.createElement("div");
+      attributes.className = "meta";
+      attributes.textContent = display.attributes_text;
+      card.appendChild(attributes);
+    }
+    var list = document.createElement("div");
+    list.className = "buff-skills";
+    (display.skills || []).forEach(function (skill) {
+      var item = document.createElement("div");
+      item.className = "buff-skill";
+      if (skill.tag) {
+        var tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = skill.tag;
+        item.appendChild(tag);
+      }
+      var name = document.createElement("span");
+      name.className = "name";
+      name.textContent = skill.name;
+      item.appendChild(name);
+      var desc = document.createElement("div");
+      desc.className = "desc";
+      desc.textContent = skill.description || "";
+      item.appendChild(desc);
+      list.appendChild(item);
+    });
+    card.appendChild(list);
+    return card;
+  }
+
+  function renderBuffSelection(buff) {
+    $("buff-order").textContent = "选择顺序：" + buff.order.join(" → ");
+    var players = new Map(state.data.players.map(function (player) { return [player.id, player]; }));
+    var grid = $("buff-players");
+    grid.replaceChildren();
+    buff.order.forEach(function (id) {
+      var player = players.get(id);
+      var current = id === buff.current_player;
+      var status = current ? "选择中" : (player.buff ? "已选择" : "等待选择");
+      var card = playerCard(player, status, player.buff ? " win" : "");
+      if (current) {
+        card.classList.add("choosing");
+        appendBuffPicker(card, id, buff.options);
+      }
+      grid.appendChild(card);
+    });
+  }
+
+  function appendBuffPicker(card, playerId, options) {
+    var choices = options.map(buffChoice);
+    var filters = createChoiceFilters(choices, {}, refreshChoices);
+    var select;
+    var detail = document.createElement("div");
+    detail.id = "buff-detail";
+    var confirm = document.createElement("button");
+    confirm.id = "buff-confirm";
+    confirm.textContent = "确认选择";
+    function refreshChoices() {
+      var previous = select && select.value;
+      var visible = choices.filter(filters.matches);
+      var next = choiceSelect("选择 buff", visible);
+      next.id = "buff-select-box";
+      next.disabled = !visible.length;
+      if (supportsRichSelect) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.appendChild(document.createElement("selectedcontent"));
+        next.prepend(button);
+      }
+      if (visible.some(function (item) { return item.id === previous; })) { next.value = previous; }
+      next.addEventListener("change", preview);
+      if (select) { select.remove(); }
+      select = next;
+      detail.before(select);
+      preview();
+    }
+    function preview() {
+      var selected = options.find(function (item) { return item.buff_id === select.value; });
+      confirm.disabled = !selected;
+      detail.replaceChildren(selected ? renderBuffCard(selected) : "没有匹配的 buff，请调整筛选条件。");
+    }
+    confirm.addEventListener("click", async function () {
+      confirm.disabled = true;
+      select.disabled = true;
+      filters.bar.inert = true;
+      await updateGame("/api/buff_choose", { player_id: playerId, buff_id: select.value });
+      confirm.disabled = false;
+      select.disabled = false;
+      filters.bar.inert = false;
+    });
+    card.append(filters.bar, detail, confirm);
+    refreshChoices();
+  }
+
+  function renderBuffQuestion(question) {
+    ClapUI.question($("buff-question"), question, question?.player_id,
+      answer => updateGame("/api/buff_answer", answer));
+  }
+
+  setInterval(function () {
+    if (state.resolving || (state.data && state.data.resolving)) {
+      updateGame("/api/state");
+    }
+  }, 500);
+
+  updateGame("/api/state").then(function () {
+    $("new-game").disabled = false;
   });
 })();
 </script>

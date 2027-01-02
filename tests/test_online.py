@@ -7,7 +7,9 @@ import json
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
+from clapgame.core import plugins
 from clapgame.online.client_web import ClientWebServer
 from clapgame.online.protocol import DEFAULT_PORT, PORT, encode_message
 from clapgame.online.server import OnlineGameServer
@@ -80,7 +82,8 @@ def http_json(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        return exc.code, json.loads(exc.read().decode("utf-8"))
+        with exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
 
 
 def http_text(url: str, timeout: float = 5.0) -> tuple[int, str]:
@@ -121,6 +124,20 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(DEFAULT_PORT, 11451)
         self.assertEqual(PORT, 11451)
 
+    async def test_server_only_imports_selected_plugins(self):
+        for selected in ([], ["example"]):
+            with self.subTest(selected=selected), patch.object(
+                plugins, "_load_folder_by_path", wraps=plugins._load_folder_by_path
+            ) as load:
+                server = await self._start_server(max_players=2, plugins=selected)
+                await self._connect_and_ready_all(server, 2)
+                loaded = {call.args[0].name for call in load.call_args_list}
+                self.assertEqual(loaded, set(selected))
+                self.assertEqual([p.name for p in server.game.plugins], selected)
+                self.assertFalse(hasattr(server.game, "buff_manager"))
+                self.assertFalse(server.flow.buff_selection_active())
+                await server.shutdown()
+
     async def test_full_turn_flow_broadcasts_result_and_next_state(self):
         server = await self._start_server(max_players=2, starting_knives=1)
         client_a = await self._connect(server, "A")
@@ -160,7 +177,7 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(start_a["state"]["time_state"], "special")
         self.assertTrue(start_a["state"]["is_special_time_state"])
         self.assertEqual([p["id"] for p in start_a["state"]["players"]], ["A", "B"])
-        self.assertEqual(len(start_a["state"]["skills"]), 14)
+        self.assertEqual(len(start_a["state"]["skills"]), 20)
         self.assertEqual(start_b["state"]["alive_players"], ["A", "B"])
 
         # 随后进入第 1 回合（首个可出招回合）。
@@ -173,7 +190,7 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
 
         # 第 1 回合：A 杀 B，B 充电。最后一份出招到达后立即统一结算并广播。
         await client_a.send(
-            {"type": "action", "skill_id": "杀", "targets": ["B"], "amount": 1}
+            {"type": "action", "skill_id": "杀", "targets": ["B"], "params": {"knives": 1}}
         )
         accepted_a = await client_a.recv_until(lambda m: m.get("type") == "action_accepted")
         # 客户端只看到自己的出招确认，看不到任何人的提交状态或进度列表。
@@ -189,6 +206,8 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result_a["next_turn"], 2)
         self.assertEqual(result_a["result"]["actions"]["A"]["skill_id"], "kill")
         self.assertEqual(result_a["result"]["actions"]["B"]["skill_id"], "charge")
+        self.assertEqual(result_a["result"]["actions"]["B"]["params"], {})
+        self.assertNotIn("amount", result_a["result"]["actions"]["B"])
         self.assertEqual(result_a["result"]["final_damage"]["B"], 1)
         self.assertEqual(result_a["result"]["deaths"], ["B"])
         self.assertTrue(result_a["game_over"])
@@ -239,14 +258,14 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
                 "type": "action",
                 "skill_id": "杀",
                 "targets": ["B"],
-                "amount": 1,
-                "params": {"fish": 1},
+                "params": {"knives": 1, "fish": 1},
             }
         )
         accepted = await client_a.recv_until(
             lambda m: m.get("type") == "action_accepted"
         )
-        self.assertEqual(accepted["action"]["params"], {"fish": 1})
+        self.assertNotIn("amount", accepted["action"])
+        self.assertEqual(accepted["action"]["params"], {"knives": 1, "fish": 1})
 
         await client_b.send({"type": "action", "skill_id": "买刀"})
         result = await client_a.recv_until(lambda m: m.get("type") == "turn_result")
@@ -355,8 +374,13 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         clients = await self._connect_and_ready_all(server, 2)
         (client_a, _), (client_b, _) = clients
 
+        await client_a.send({"type": "action", "skill_id": "防御", "amount": 1})
+        error = await client_a.recv_until(lambda m: m.get("type") == "error")
+        self.assertEqual(error["code"], "INVALID_ACTION")
+        self.assertIn("params", error["message"])
+
         await client_a.send(
-            {"type": "action", "skill_id": "杀", "targets": ["B"], "amount": 1}
+            {"type": "action", "skill_id": "杀", "targets": ["B"], "params": {"knives": 1}}
         )
         error = await client_a.recv_until(lambda m: m.get("type") == "error")
         self.assertEqual(error["code"], "INVALID_ACTION")
@@ -378,29 +402,75 @@ class OnlineServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["game_over"])
         self.assertEqual(result["state"]["turn"], 2)
 
-    async def test_disconnect_during_game_aborts_and_resets_lobby(self):
+    async def test_disconnect_preserves_ready_players_and_allows_refill(self):
         server = await self._start_server(max_players=2)
-        client_a, client_b = await self._connect(
-            server, "A"
-        ), await self._connect(server, "B")
-        await client_a.recv_until(lambda m: m.get("type") == "welcome")
-        await client_b.recv_until(lambda m: m.get("type") == "welcome")
-        await client_a.send({"type": "ready"})
-        await client_b.send({"type": "ready"})
-        await client_a.recv_until(lambda m: m.get("type") == "game_start")
-        await client_b.recv_until(lambda m: m.get("type") == "game_start")
+        a = await self._connect(server, "A")
+        b = await self._connect(server, "B")
+        await a.recv_until(lambda m: m["type"] == "lobby_full")
+        await a.send({"type": "ready"})
+        await a.recv_until(lambda m: m["type"] == "player_ready")
+        await b.close()
+        left = await a.recv_until(lambda m: m["type"] == "player_left")
+        self.assertEqual(left["message"], "B退出游戏")
+        self.assertEqual(left["ready_players"], ["A"])
+        self.assertEqual(left["state"]["alive_players"], ["A"])
+        self.assertEqual(server.phase, server.PHASE_READY)
+        c = await self._connect(server, "C")
+        await c.recv_until(lambda m: m["type"] == "lobby_full")
+        await c.send({"type": "ready"})
+        start = await a.recv_until(lambda m: m["type"] == "turn_start")
+        self.assertEqual(start["state"]["alive_players"], ["A", "C"])
 
-        await client_a.close()
-        aborted = await client_b.recv_until(lambda m: m.get("type") == "game_aborted")
-        self.assertEqual(aborted["code"], "PLAYER_DISCONNECTED")
-        await client_b.expect_closed()
+    async def test_disconnect_skips_missing_action_and_removes_at_turn_boundary(self):
+        server = await self._start_server(max_players=3, starting_knives=1)
+        (a, _), (b, _), (c, _) = await self._connect_and_ready_all(server, 3)
+        await a.send({"type": "action", "skill_id": "kill", "targets": ["C"], "params": {"knives": 1}})
+        await a.recv_until(lambda m: m["type"] == "action_accepted")
+        await c.close()
+        left = await a.recv_until(lambda m: m["type"] == "player_left")
+        self.assertEqual(left["message"], "C退出游戏")
+        self.assertIn("C", server.game.players)
+        await b.send({"type": "action", "skill_id": "buy_water"})
+        turn = await a.recv_until(lambda m: m["type"] == "turn_result")
+        self.assertEqual(turn["state"]["turn"], 2)
+        self.assertEqual(list(server.game.players), ["A", "B"])
+        self.assertEqual(turn["result"]["attacks"][0]["targets"], ["C"])
+        self.assertEqual(turn["result"]["departed"][0]["hp"], 0)
+        self.assertEqual(turn["result"]["hp_before_damage"]["C"], 1)
+        self.assertNotIn("C", turn["result"]["actions"])
+        await a.send({"type": "action", "skill_id": "buy_knife"})
+        await a.recv_until(lambda m: m["type"] == "action_accepted")
+        await a.close()
+        await b.recv_until(lambda m: m["type"] == "player_left" and m["player_id"] == "A")
+        await b.send({"type": "action", "skill_id": "defend"})
+        result = await b.recv_until(lambda m: m["type"] == "turn_result" and m["turn"] == 2)
+        self.assertEqual(result["result"]["actions"]["A"]["skill_id"], "buy_knife")
+        self.assertEqual(result["winner"], "B")
+        self.assertEqual(result["result"]["winner"], "B")
+        rematch = await b.recv_until(lambda m: m["type"] == "rematch")
+        self.assertEqual(rematch["waiting_players"], ["B"])
 
-        # 对局中止后服务端自动回到大厅，可接受新玩家。
-        await asyncio.sleep(0.05)
-        replacement = await self._connect(server, "C")
-        welcome = await replacement.recv_until(lambda m: m.get("type") == "welcome")
-        self.assertEqual(welcome["player_id"], "C")
-        self.assertEqual(server.phase, server.PHASE_LOBBY)
+    async def test_last_waiting_player_leaves_in_ready_and_playing(self):
+        server = await self._start_server(max_players=3)
+        a = await self._connect(server, "A")
+        b = await self._connect(server, "B")
+        c = await self._connect(server, "C")
+        await a.recv_until(lambda m: m["type"] == "lobby_full")
+        for client in (a, b):
+            await client.send({"type": "ready"})
+        await a.recv_until(lambda m: m["type"] == "player_ready" and m["waiting_players"] == ["C"])
+        await c.close()
+        turn = await a.recv_until(lambda m: m["type"] == "turn_start")
+        self.assertEqual(turn["state"]["alive_players"], ["A", "B"])
+        await a.send({"type": "action", "skill_id": "buy_knife"})
+        await a.recv_until(lambda m: m["type"] == "action_accepted")
+        await b.close()
+        result = await a.recv_until(lambda m: m["type"] == "turn_result")
+        self.assertEqual(result["winner"], "A")
+        self.assertEqual(result["state"]["alive_players"], ["A"])
+        await a.recv_until(lambda m: m["type"] == "rematch")
+        await a.send({"type": "ping"})
+        await a.recv_until(lambda m: m["type"] == "pong")
 
     async def test_disconnect_in_lobby_notifies_others(self):
         server = await self._start_server(max_players=3)
@@ -493,10 +563,11 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
         server = await self._start_server(max_players=2, starting_knives=1)
         app_a = ClientWebServer(host="127.0.0.1", port=0)
         app_a.start()
-        self.addCleanup(app_a.stop)
+        # 断开客户端时服务端事件循环仍需处理 TCP 关闭。
+        self.addAsyncCleanup(asyncio.to_thread, app_a.stop)
         app_b = ClientWebServer(host="127.0.0.1", port=0)
         app_b.start()
-        self.addCleanup(app_b.stop)
+        self.addAsyncCleanup(asyncio.to_thread, app_b.stop)
         base_a = f"http://127.0.0.1:{app_a.port}"
         base_b = f"http://127.0.0.1:{app_b.port}"
 
@@ -507,6 +578,10 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
         # 新增界面元素：生命值面板、可展开资源板块、总结果页与继续按钮、死亡提示。
         for text in ("你的生命", "所有玩家生命值", "点击展开全部资源", "result-screen", "继续", "你已死亡",
                      "player-detail", "player-detail-close", "renderPlayerDetail", "data-player-id"):
+            self.assertIn(text, page)
+        # 出招控件右侧的“详情”按钮与右滑出招详情抽屉。
+        for text in ("skill-detail-toggle", "skill-detail-drawer", "出招详情",
+                     "skill-detail-inner", "setSkillDetailOpen", "skill-detail-label", ">详情<"):
             self.assertIn(text, page)
 
         status, defaults = await asyncio.to_thread(http_json, "GET", base_a + "/api/defaults")
@@ -553,7 +628,7 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
             http_json,
             "POST",
             base_a + "/api/action",
-            {"skill_id": "杀", "targets": ["Bob"], "amount": 1},
+            {"skill_id": "杀", "targets": ["Bob"], "params": {"knives": 1}},
         )
         self.assertEqual(status, 200)
         self.assertTrue(state_a["action_submitted"])
@@ -599,6 +674,9 @@ class OnlineWebGuiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ready_a["show_round_result_screen"])
         self.assertEqual(ready_a["round_result"]["turn"], 1)
         self.assertEqual(ready_a["round_result"]["winner"], "Alice")
+        self.assertEqual(ready_a["round_result"]["before_players"][1]["hp"], 1)
+        self.assertEqual(ready_a["round_result"]["state"]["players"][1]["hp"], 0)
+        self.assertEqual(ready_a["round_result"]["result"]["attack_hits"][0]["target"], "Bob")
         self.assertGreater(ready_a["round_result_remaining"], 0)
         self.assertLessEqual(ready_a["round_result_remaining"], 60)
         self.assertTrue(ready_a["show_result_screen"])

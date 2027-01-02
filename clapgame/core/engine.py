@@ -15,18 +15,22 @@ from .errors import (
     PluginLoadError,
     ResolutionError,
     UnknownPlayerError,
+    UnknownSkillError,
 )
 from .events import EventBus, EventHandler, EventPhase
 from .models import (
     DAMAGE_SELF,
     RESOURCE_BLACK_HOLE,
+    RESOURCE_BLADE,
     RESOURCE_DISPLAY_NAMES,
     RESOURCE_ELECTRICITY,
     RESOURCE_FISH,
     RESOURCE_ICE_FISH,
     RESOURCE_KNIVES,
+    RESOURCE_PLACED_BLADE,
     RESOURCE_QUASAR,
     RESOURCE_ROAST_FISH,
+    RESOURCE_WATER,
     RESOURCE_WORMHOLE,
     SKILL_TYPE_DAMAGE,
     Action,
@@ -35,13 +39,16 @@ from .models import (
     ReviveEvent,
     TurnContext,
     TurnResult,
+    is_pierce_damage,
 )
 from .plugins import Plugin, load_plugin
 from .registry import Skill, SkillRegistry
 from .resolver import (
     apply_defense,
     apply_reversal,
-    build_packets,
+    build_raw_packets,
+    capture_defense_sequences,
+    resolve_attack_vs_attack,
     validate_attacks,
     validate_final_damage,
     validate_packets,
@@ -65,6 +72,12 @@ def _resource_text(resource: str, amount: int) -> str:
         return f"{amount} 条冰鱼"
     if resource == RESOURCE_ROAST_FISH:
         return f"{amount} 条烤鱼"
+    if resource == RESOURCE_WATER:
+        return f"{amount} 桶水"
+    if resource == RESOURCE_BLADE:
+        return f"{amount} 根飞刃"
+    if resource == RESOURCE_PLACED_BLADE:
+        return f"{amount} 根飞刃（已布置）"
     return f"{amount} 个 {resource}"
 
 
@@ -233,7 +246,6 @@ class GameEngine:
         player_id: str,
         skill_id: str,
         targets: Iterable[str] | str | None = None,
-        amount: int = 0,
         params: Mapping[str, Any] | None = None,
         use_self_damage: bool = False,
         self_damage: bool | None = None,
@@ -247,7 +259,10 @@ class GameEngine:
                 )
             raise InvalidActionError("游戏已结束，不能继续出招")
 
-        skill = self.registry.resolve(skill_id)
+        try:
+            skill = self.registry.resolve(skill_id)
+        except UnknownSkillError as exc:
+            raise UnknownSkillError("未找到该技能，请重新选择") from exc
         metadata = skill.metadata
         if not player.alive and not metadata.usable_when_dead:
             raise PlayerDeadError(f"玩家 {player_id} 已死亡，不能出招")
@@ -278,8 +293,7 @@ class GameEngine:
             player_id=player_id,
             skill_id=metadata.skill_id,
             targets=resolved_targets,
-            amount=amount,
-            params=params or {},
+            params=metadata.cost.normalize_params(params, keep_extra=True),
             use_self_damage=use_self_damage,
         )
         metadata.target_rule.validate(player_id, action.targets, self.players)
@@ -301,7 +315,6 @@ class GameEngine:
             action.player_id,
             action.skill_id,
             targets=action.targets,
-            amount=action.amount,
             params=action.params,
             use_self_damage=action.use_self_damage,
         )
@@ -318,7 +331,8 @@ class GameEngine:
     # ------------------------------------------------------------------
     # 回合结算
     # ------------------------------------------------------------------
-    def resolve_turn(self) -> TurnResult:
+    def resolve_turn(self, *, absent_players: Iterable[str] = ()) -> TurnResult:
+        """缺席者可以空过，但仍参与本回合结算，已提交的出招仍然生效。"""
         if self.turn == 0:
             raise ResolutionError(
                 "第 0 回合是特殊时间状态，不能结算；出招从第 1 回合开始"
@@ -331,7 +345,8 @@ class GameEngine:
                 f"游戏已结束：仅剩玩家 {alive_ids[0]}，该玩家已获胜"
             )
 
-        missing = [pid for pid in alive_ids if pid not in self._pending]
+        absent = set(absent_players)
+        missing = [pid for pid in alive_ids if pid not in self._pending and pid not in absent]
         if missing:
             raise ResolutionError(
                 f"以下存活玩家尚未提交出招: {', '.join(missing)}"
@@ -349,7 +364,10 @@ class GameEngine:
                 ).metadata.usable_when_dead
             )
         }
-        ctx.log("所有存活玩家已出招，开始同时结算")
+        for pid in alive_ids:
+            if pid in absent and pid not in ctx.actions:
+                ctx.log(f"玩家 {pid} 缺席，跳过出招")
+        ctx.log("开始同时结算" if absent else "所有存活玩家已出招，开始同时结算")
         self.events.emit(EventPhase.TARGETS_RESOLVED, ctx)
 
         self._pay_costs(ctx)
@@ -363,11 +381,14 @@ class GameEngine:
         self.events.emit(EventPhase.ATTACKS_MODIFIED, ctx)
         validate_attacks(ctx.attacks, ctx.players)
 
-        ctx.packets = build_packets(ctx)
-        self.events.emit(EventPhase.ATTACK_VS_ATTACK_RESOLVED, ctx)
-
+        ctx.packets = build_raw_packets(ctx)
         self.events.emit(EventPhase.DAMAGE_MODIFIED, ctx)
         ctx.packets = list(validate_packets(ctx.packets, ctx.players))
+        capture_defense_sequences(ctx)
+        self.events.emit(EventPhase.BEFORE_ATTACK_VS_ATTACK, ctx)
+        ctx.packets = list(validate_packets(ctx.packets, ctx.players))
+        ctx.packets = resolve_attack_vs_attack(ctx)
+        self.events.emit(EventPhase.ATTACK_VS_ATTACK_RESOLVED, ctx)
 
         apply_reversal(ctx)
         self.events.emit(EventPhase.REVERSAL_APPLIED, ctx)
@@ -378,6 +399,7 @@ class GameEngine:
         self.events.emit(EventPhase.FINAL_DAMAGE, ctx)
         ctx.final_damage = validate_final_damage(ctx.final_damage, ctx.players)
 
+        hp_before_damage = {pid: player.hp for pid, player in ctx.players.items()}
         self._apply_damage(ctx)
         self.events.emit(EventPhase.DAMAGE_APPLIED, ctx)
 
@@ -394,9 +416,12 @@ class GameEngine:
             turn=ctx.turn,
             actions=dict(ctx.actions),
             attacks=tuple(ctx.attacks),
+            attack_hits=ctx.attack_hits,
             packets=tuple(ctx.packets),
             final_damage=dict(ctx.final_damage),
             hp_loss=dict(ctx.hp_loss),
+            hp_before_damage=hp_before_damage,
+            ui_events=tuple(ctx.ui_events),
             deaths=tuple(ctx.deaths),
             logs=tuple(ctx.logs),
             winner=self.winner,
@@ -419,7 +444,9 @@ class GameEngine:
 
     def _ensure_turn_started(self) -> TurnContext:
         if self._turn_ctx is None:
-            ctx = TurnContext(turn=self.turn, players=self.players)
+            ctx = TurnContext(
+                turn=self.turn, players=self.players, skill_name=self.registry.display_name
+            )
             self._turn_ctx = ctx
             ctx.log("回合开始")
             try:
@@ -490,7 +517,7 @@ class GameEngine:
             for attack in attacks:
                 if not isinstance(attack, Attack):
                     raise ResolutionError(
-                        f"技能 {action.skill_id} 返回了非 Attack 对象: "
+                        f"技能「{skill.metadata.name}」返回了非 Attack 对象: "
                         f"{type(attack).__name__}"
                     )
                 if action.use_self_damage:
@@ -509,14 +536,19 @@ class GameEngine:
             attack,
             targets=(action.player_id,),
             damage_type=DAMAGE_SELF,
+            pierce=is_pierce_damage(attack),
             declared_targets=declared_targets,
         )
 
     def _log_attack(self, ctx: TurnContext, attack: Attack) -> None:
         targets = ", ".join(attack.targets) if attack.targets else "(无)"
-        kind = "自伤" if attack.damage_type == DAMAGE_SELF else "普通"
+        kind = (
+            "自伤"
+            if attack.damage_type == DAMAGE_SELF
+            else ("穿盾" if is_pierce_damage(attack) else "普通")
+        )
         ctx.log(
-            f"攻击生成：玩家 {attack.source} 的「{attack.skill_id}」生成{kind}攻击，"
+            f"攻击生成：玩家 {attack.source} 的「{ctx.skill_name(attack.skill_id)}」生成{kind}攻击，"
             f"目标 [{targets}]，段数 {attack.segment_count}，"
             f"各段 {list(attack.segments)}，总攻击值 {attack.attack_value}"
         )
@@ -628,7 +660,7 @@ class GameEngine:
                     f"（剩余复活次数 {player.revive_count}）"
                 )
             else:
-                source = request.skill_id or request.reason
+                source = ctx.skill_name(request.skill_id) if request.skill_id else request.reason
                 ctx.log(
                     f"复活：玩家 {request.player_id} 触发复活（来源 {source}），"
                     f"生命值调整为 {player.hp}，"

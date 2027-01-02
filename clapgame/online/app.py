@@ -1,11 +1,11 @@
-"""ClapGame 统一桌面程序：同一个程序既可以作为服务端，也可以作为客户端。
+"""ClapGame 统一桌面程序：水墨牌桌、联机服务端和本地试玩。
 
 使用方式::
 
     python -m clapgame.online.app                  # 打开角色选择窗口（服务端 / 客户端）
     python -m clapgame.online.app server --players 2 --knives 1 --plugin example
     python -m clapgame.online.app client --name Alice --server-port 11451
-    python -m clapgame.online.app server --players 2 --headless   # 旧版控制台 + Web 控制台模式
+    python -m clapgame.online.app server --players 2 --headless   # 命令行 + Web 控制台模式
 
 服务端模式打开图形窗口，原有服务端日志输出在窗口下方的多行文本控件中；
 客户端模式打开桌面 WebView 客户端窗口。打包后的单个 ``ClapGame.exe``
@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     server = sub.add_parser(
         "server",
-        help="作为服务端启动（图形窗口；加 --headless 则使用旧版控制台服务端）",
+        help="作为服务端启动（图形窗口；加 --headless 则使用命令行服务端）",
     )
     server.add_argument("--players", type=int, default=2, help="本局游戏人数 N（至少 2，默认 2）")
     server.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
@@ -69,31 +69,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     server.add_argument("--hello-timeout", type=float, default=10.0, help="握手超时秒数（默认 10）")
     server.add_argument("--idle-timeout", type=float, default=300.0, help="空闲超时秒数（默认 300）")
-    server.add_argument("--headless", action="store_true", help="不打开图形窗口，使用旧版控制台服务端（含 Web 控制台）")
+    server.add_argument("--headless", action="store_true", help="不打开图形窗口，使用命令行服务端（含 Web 控制台）")
     server.add_argument("--web-host", default="127.0.0.1", help="--headless 时 Web 控制台地址（默认 127.0.0.1）")
     server.add_argument("--web-port", type=int, default=11452, help="--headless 时 Web 控制台端口（默认 11452）")
     server.add_argument("--no-web", action="store_true", help="--headless 时不启动 Web 控制台")
 
-    client = sub.add_parser("client", help="作为客户端启动（桌面 WebView 窗口）")
-    client.add_argument("--web-host", default="127.0.0.1", help="本地客户端 Web 服务地址（默认 127.0.0.1）")
-    client.add_argument(
-        "--web-port",
-        type=int,
-        default=0,
-        help="本地客户端 Web 服务端口（默认 0：自动选择空闲端口，便于多开）",
-    )
-    client.add_argument("--server-host", default="127.0.0.1", help="预填的游戏服务端地址（默认 127.0.0.1）")
-    client.add_argument("--server-port", type=int, default=11451, help="预填的游戏服务端端口（默认 11451）")
-    client.add_argument("--name", default="", help="预填的玩家名称（可选）")
-    client.add_argument("--title", default="ClapGame 在线客户端", help="客户端窗口标题")
-    client.add_argument("--width", type=int, default=1280, help="客户端窗口宽度（默认 1280）")
-    client.add_argument("--height", type=int, default=860, help="客户端窗口高度（默认 860）")
-    client.add_argument(
-        "--engine",
-        choices=("auto", "pywebview", "edge", "browser"),
-        default="auto",
-        help="WebView 内核：auto（默认）、pywebview、edge（Edge/Chrome 应用窗口）、browser",
-    )
+    from clapgame.online.client_desktop import add_client_arguments
+
+    client = sub.add_parser("client", help="打开水墨牌桌客户端")
+    add_client_arguments(client)
     return parser
 
 
@@ -121,116 +105,20 @@ def _run_chooser() -> int:
         print(f"[错误] 无法创建图形界面：{exc}")
         return 1
 
-    bg = "#0b1718"
-    panel = "#112829"
-    line = "#2b4c4b"
-    ink = "#e9f2ea"
-    muted = "#93b3ab"
-    amber = "#f2b84b"
-    mint = "#6fd3b0"
-    chosen: dict[str, str | None] = {"role": None}
+    from clapgame.online.desktop_theme import draw_launcher
 
-    root.title("ClapGame")
-    root.configure(bg=bg)
-    configure_tk_high_dpi(root, 620, 430, 560, 400)
+    root.title("ClapGame · 水墨牌桌")
+    configure_tk_high_dpi(root, 960, 560, 720, 460)
+    chosen = []
 
-    tk.Label(
-        root,
-        text="ClapGame",
-        bg=bg,
-        fg=ink,
-        font=("Microsoft YaHei UI", 30, "bold"),
-    ).pack(pady=(34, 2))
-    tk.Label(
-        root,
-        text="统一桌面程序 · 请选择本程序作为服务端还是客户端",
-        bg=bg,
-        fg=muted,
-        font=("Microsoft YaHei UI", 11),
-    ).pack(pady=(0, 20))
-
-    cards = tk.Frame(root, bg=bg)
-    cards.pack(fill="both", expand=True, padx=26, pady=(0, 16))
-
-    def make_card(column: int, title: str, description: str, button_text: str, color: str, action) -> None:
-        card = tk.Frame(cards, bg=panel, highlightbackground=line, highlightthickness=1)
-        card.grid(row=0, column=column, sticky="nsew", padx=7)
-        cards.grid_columnconfigure(column, weight=1, uniform="card")
-        tk.Label(
-            card,
-            text=title,
-            bg=panel,
-            fg=ink,
-            font=("Microsoft YaHei UI", 16, "bold"),
-        ).pack(pady=(20, 6))
-        tk.Label(
-            card,
-            text=description,
-            bg=panel,
-            fg=muted,
-            font=("Microsoft YaHei UI", 10),
-            justify="center",
-            wraplength=235,
-        ).pack(padx=14, pady=(0, 16))
-        tk.Button(
-            card,
-            text=button_text,
-            command=action,
-            bg=color,
-            fg="#0b201b",
-            activebackground=color,
-            activeforeground="#0b201b",
-            relief="flat",
-            padx=20,
-            pady=8,
-            font=("Microsoft YaHei UI", 11, "bold"),
-            cursor="hand2",
-        ).pack(pady=(0, 20))
-
-    def choose_server() -> None:
-        chosen["role"] = "server"
+    def choose(*command: str) -> None:
+        chosen.extend(command)
         root.destroy()
 
-    def choose_client() -> None:
-        chosen["role"] = "client"
-        root.destroy()
-
-    make_card(
-        0,
-        "服务端",
-        "设置人数、端口、初始资源与插件；\n原有服务端日志输出在窗口的\n多行文本控件中。",
-        "启动服务端",
-        mint,
-        choose_server,
-    )
-    make_card(
-        1,
-        "客户端",
-        "打开 WebView 桌面客户端窗口，\n连接服务端进行多人回合制对战。\n可多开多个客户端。",
-        "启动客户端",
-        amber,
-        choose_client,
-    )
-    tk.Label(
-        root,
-        text="也可以用命令行指定角色：ClapGame.exe server ... / ClapGame.exe client ...",
-        bg=bg,
-        fg=muted,
-        font=("Microsoft YaHei UI", 9),
-    ).pack(pady=(0, 14))
-
-    root.protocol("WM_DELETE_WINDOW", root.destroy)
+    draw_launcher(root, choose)
     root.mainloop()
-
-    role = chosen["role"]
-    if role == "server":
-        from clapgame.online.server_gui import run_server_gui
-
-        return run_server_gui({})
-    if role == "client":
-        from clapgame.online.client_desktop import main as client_desktop_main
-
-        return client_desktop_main([])
+    if chosen:
+        return main(chosen)
     return 0
 
 
@@ -289,34 +177,14 @@ def main(argv: list[str] | None = None) -> int:
                 "plugins": plugins,
                 "hello_timeout": args.hello_timeout,
                 "idle_timeout": args.idle_timeout,
-                "title": "ClapGame 服务端",
+                "title": "ClapGame · 服务端",
             }
         )
 
     if args.command == "client":
-        from clapgame.online.client_desktop import main as client_desktop_main
+        from clapgame.online.client_desktop import run_client
 
-        forwarded = [
-            "--web-host",
-            args.web_host,
-            "--web-port",
-            str(args.web_port),
-            "--server-host",
-            args.server_host,
-            "--server-port",
-            str(args.server_port),
-            "--name",
-            args.name,
-            "--title",
-            args.title,
-            "--width",
-            str(args.width),
-            "--height",
-            str(args.height),
-            "--engine",
-            args.engine,
-        ]
-        return client_desktop_main(forwarded)
+        return run_client(args)
 
     parser.print_help()
     return 0

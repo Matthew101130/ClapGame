@@ -329,7 +329,7 @@
     } else {
       pluginsBox.innerHTML = plugins.map(function (p) {
         var skills = (p.skills || []).map(function (s) {
-          return s.name + "（" + s.skill_id + " · " + s.skill_type + "）";
+          return s.name + "（" + s.skill_type + "）";
         }).join("、");
         return '<div class="plugin"><strong>' + esc(p.name) + '</strong>' +
           (p.description ? '<p>' + esc(p.description) + '</p>' : '') +

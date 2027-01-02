@@ -27,13 +27,15 @@ import sys
 import tempfile
 import time
 import webbrowser
+from contextlib import nullcontext
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Any
 
 from .client_web import ClientWebServer
 from .protocol import DEFAULT_HOST, DEFAULT_PORT
 
-DEFAULT_TITLE = "ClapGame 在线客户端"
+DEFAULT_TITLE = "ClapGame · 水墨牌桌"
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 860
 
@@ -183,6 +185,11 @@ def open_client_window(
     返回实际使用的模式：``pywebview``、``edge-app`` 或 ``browser``。
     """
 
+    # client_web --webview 传入代理根地址。仅在桌面打开时选择牌桌，
+    # 不改变浏览器访问根地址时的页面，也不覆盖显式指定的子路径。
+    parts = urlsplit(url)
+    if parts.path in ("", "/"):
+        url = parts._replace(path="/arena").geturl()
     errors: list[str] = []
     if engine in ("auto", "pywebview"):
         try:
@@ -240,6 +247,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="ClapGame 多人在线客户端（桌面 WebView 窗口版）"
     )
+    add_client_arguments(parser)
+    return parser
+
+
+def add_client_arguments(parser: argparse.ArgumentParser) -> None:
+    """供统一启动器和独立客户端共用。"""
+    parser.add_argument("--practice", action="store_true", help="自动加入四人本地试玩局")
     parser.add_argument(
         "--web-host", default="127.0.0.1", help="本地客户端 Web 服务监听地址（默认 127.0.0.1）"
     )
@@ -268,7 +282,6 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="WebView 内核：auto（默认，优先 pywebview，其次 Edge/Chrome 应用窗口）、pywebview、edge、browser",
     )
-    return parser
 
 
 def _report_error(message: str) -> None:
@@ -288,11 +301,13 @@ def _report_error(message: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    return run_client(build_parser().parse_args(argv))
+
+
+def run_client(args: argparse.Namespace) -> int:
     from .dpi import enable_windows_dpi_awareness
 
     enable_windows_dpi_awareness()
-    parser = build_parser()
-    args = parser.parse_args(argv)
     app = ClientWebServer(
         host=args.web_host,
         port=args.web_port,
@@ -305,26 +320,20 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         _report_error(f"[错误] 无法启动本地客户端 Web 服务（端口可能被占用）：{exc}")
         return 1
-    url = f"http://{args.web_host}:{app.port}/"
+    url = f"http://{args.web_host}:{app.port}/arena"
     try:
-        print(f"[WebView] 本地客户端页面：{url}")
-    except Exception:
-        pass
-    try:
-        mode = open_client_window(
-            url,
-            title=args.title,
-            width=args.width,
-            height=args.height,
-            engine=args.engine,
-        )
-        if mode == "edge-app":
-            # 浏览器启动进程提前返回时，页面仍在轮询；保持本地服务直到窗口关闭。
-            wait_for_webpage_idle(app)
-        try:
-            print(f"[WebView] 窗口已关闭（模式：{mode}）。")
-        except Exception:
-            pass
+        context = nullcontext()
+        if args.practice:
+            from .arena import practice_table
+
+            context = practice_table(app)
+        with context:
+            print(f"[WebView] 本地客户端页面：{url}")
+            mode = open_client_window(
+                url, title=args.title, width=args.width, height=args.height, engine=args.engine,
+            )
+            if mode == "edge-app":
+                wait_for_webpage_idle(app)
     except KeyboardInterrupt:
         try:
             print("\n[WebView] 已关闭。")

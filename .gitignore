@@ -11,6 +11,7 @@ env/
 ENV/
 
 # Packaging
+/backups/*.zip
 build/
 **/build/
 dist/

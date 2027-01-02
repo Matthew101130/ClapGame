@@ -1,8 +1,7 @@
 """Tkinter 服务端图形窗口。
 
 服务端在后台线程中运行原有的 ``OnlineGameServer``（asyncio 事件循环），
-原有日志输出被重定向到窗口下方的多行文本控件（ScrolledText）中，
-而不是打印到控制台。窗口提供人数/端口/初始资源/插件等配置与启动、停止按钮。
+桌面窗口显示房间设置、席位状态和实时日志。
 """
 
 from __future__ import annotations
@@ -15,21 +14,17 @@ import threading
 from typing import Any
 
 from ..core.plugins import discover_plugins, load_plugin
-from .dpi import configure_tk_high_dpi, enable_windows_dpi_awareness
+from .desktop_theme import (
+    BG, BODY, BRUSH, CORAL, FIELD, GOLD, INK, JADE, LINE, MUTED, PANEL, RAISED, TITLE,
+    brand, button, lake, seat_images, section,
+)
+from .dpi import configure_tk_high_dpi, enable_windows_dpi_awareness, tk_dpi_scale
 from .server import OnlineGameServer
-
-BG = "#0b1718"
-PANEL = "#112829"
-LINE = "#2b4c4b"
-INK = "#e9f2ea"
-MUTED = "#93b3ab"
-AMBER = "#f2b84b"
-MINT = "#6fd3b0"
-CORAL = "#ff7a66"
 
 PHASE_NAMES = {
     "lobby": "大厅等待",
     "ready": "准备阶段",
+    "time_zero": "开局准备",
     "playing": "游戏进行",
     "finished": "游戏结束",
     "closed": "已关闭",
@@ -166,7 +161,7 @@ class ServerGuiApp:
 
     def __init__(self, root: Any, initial: dict[str, Any] | None = None) -> None:
         import tkinter as tk
-        from tkinter import messagebox, scrolledtext
+        from tkinter import messagebox, ttk
 
         self.tk = tk
         self.messagebox = messagebox
@@ -184,32 +179,45 @@ class ServerGuiApp:
         self.plugin_window: Any = None
         self.plugin_checks: list[tuple[str, Any]] = []
 
-        root.title(str(self.initial.get("title", "ClapGame 服务端")))
+        root.title(str(self.initial.get("title", "ClapGame · 服务端")))
         root.configure(bg=BG)
-        configure_tk_high_dpi(root, 1040, 760, 860, 600)
+        configure_tk_high_dpi(root, 1100, 780, 880, 640)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        style = ttk.Style(root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("Vertical.TScrollbar", background=RAISED, troughcolor=FIELD,
+                        bordercolor=FIELD, arrowcolor=GOLD, lightcolor=RAISED, darkcolor=RAISED)
+        style.map("Vertical.TScrollbar", background=[("active", LINE)])
+        self._avatars = seat_images(root)
+        self._seat_key = None
+        self._address = ""
+        self.scene = lake(root)
+        self._phase_title = self.scene.create_text(
+            0, 0, text="创建房间", fill=GOLD, font=(BRUSH, 28)
+        )
+        header = brand(root, "服务端")
+        header.pack(fill="x")
+        self.copy_btn = button(header, "复制地址", self.copy_address, state="disabled", pady=4)
+        self.copy_btn.pack(side="right", padx=(10, 18))
+        self.status_var = tk.StringVar(value="● 未启动")
+        self.status_label = tk.Label(header, textvariable=self.status_var, bg=BG, fg=GOLD,
+                                     font=(BODY, 11, "bold"))
+        self.status_label.pack(side="right")
+        tk.Frame(root, bg=LINE, height=1).pack(fill="x")
 
-        # 顶部标题
-        header = tk.Frame(root, bg=BG)
-        header.pack(fill="x", padx=16, pady=(14, 6))
-        tk.Label(
-            header,
-            text="ClapGame 服务端",
-            bg=BG,
-            fg=INK,
-            font=("Microsoft YaHei UI", 20, "bold"),
-        ).pack(side="left")
-        tk.Label(
-            header,
-            text="默认监听 11451 端口；日志输出在下方多行文本控件中",
-            bg=BG,
-            fg=MUTED,
-            font=("Microsoft YaHei UI", 10),
-        ).pack(side="left", padx=(14, 0), pady=(8, 0))
-
-        # 配置区
-        form = tk.Frame(root, bg=PANEL, highlightbackground=LINE, highlightthickness=1)
-        form.pack(fill="x", padx=16, pady=(6, 8))
+        # 面板之间保留湖景，较矮的屏幕优先为操作区留出空间。
+        scale = tk_dpi_scale(root)
+        self._scale = scale
+        gap = int(16 * scale)
+        left = section(root, "房间设置")
+        seats = section(root, "玩家席位")
+        log = section(root, "服务端日志")
+        self.info_var = tk.StringVar(value="尚未开房")
+        tk.Label(seats.heading, textvariable=self.info_var, bg=RAISED, fg=INK,
+                 font=(BODY, 10)).pack(side="right", padx=12)
+        self.seats = self._scroll_area(seats)
+        self._show_seats([], "启动服务端后，玩家可通过监听地址加入。")
 
         def make_var(key: str, default: Any) -> Any:
             value = self.initial.get(key, default)
@@ -220,211 +228,166 @@ class ServerGuiApp:
         self.var_port = make_var("port", 11451)
         self.var_knives = make_var("knives", 0)
         self.var_electricity = make_var("electricity", 0)
-        plugins_initial = self.initial.get("plugins", [])
-        if isinstance(plugins_initial, str):
-            plugins_initial = [
-                part.strip() for part in re.split(r"[,，\s]+", plugins_initial) if part.strip()
-            ]
-        self.selected_plugins: list[str] = [
-            str(spec).strip() for spec in (plugins_initial or []) if str(spec).strip()
-        ]
         self.var_hello = make_var("hello_timeout", 10)
         self.var_idle = make_var("idle_timeout", 300)
+        plugins = self.initial.get("plugins", [])
+        if isinstance(plugins, str):
+            plugins = re.split(r"[,，\s]+", plugins)
+        self.selected_plugins = [str(p).strip() for p in plugins or [] if str(p).strip()]
 
-        self.entries: list[Any] = []
-
-        def add_field(row: int, col: int, label: str, var: Any, width: int) -> Any:
+        form = tk.Frame(left, bg=PANEL)
+        form.pack(fill="both", expand=True, padx=gap, pady=8)
+        form.grid_columnconfigure((0, 1), weight=1, uniform="input")
+        self.entries = []
+        fields = [
+            ("监听地址", self.var_host), ("端口  ·  0 自动分配", self.var_port),
+            ("初始刀数", self.var_knives), ("初始电数", self.var_electricity),
+            ("握手超时（秒）", self.var_hello), ("空闲超时（秒）", self.var_idle),
+            ("玩家人数  ·  至少 2 人", self.var_players),
+        ]
+        for index, (label, var) in enumerate(fields):
+            row, column = divmod(index, 2)
+            form.grid_rowconfigure(row, weight=1)
             cell = tk.Frame(form, bg=PANEL)
-            cell.grid(row=row, column=col, sticky="w", padx=10, pady=7)
-            tk.Label(
-                cell,
-                text=label,
-                bg=PANEL,
-                fg=MUTED,
-                font=("Microsoft YaHei UI", 9),
-            ).pack(anchor="w")
-            entry = tk.Entry(
-                cell,
-                textvariable=var,
-                width=width,
-                bg="#0b191a",
-                fg=INK,
-                insertbackground=INK,
-                relief="flat",
-                highlightthickness=1,
-                highlightbackground=LINE,
-                highlightcolor=AMBER,
-                font=("Consolas", 10),
-            )
-            entry.pack(anchor="w", pady=(2, 0), ipady=3)
+            cell.grid(row=row, column=column, sticky="ew", padx=5, pady=5)
+            tk.Label(cell, text=label, font=(BODY, 10), bg=PANEL, fg=MUTED).pack(anchor="w")
+            entry = tk.Entry(cell, textvariable=var, width=10, bg=FIELD, fg=INK,
+                             insertbackground=INK, disabledbackground=BG, disabledforeground=MUTED,
+                             highlightthickness=1, highlightbackground=LINE, highlightcolor=GOLD,
+                             relief="flat", font=("Consolas", 12))
+            entry.pack(fill="x", pady=(3, 0), ipady=5)
             self.entries.append(entry)
-            return entry
 
-        add_field(0, 0, "玩家数 N（≥2）", self.var_players, 6)
-        add_field(0, 1, "监听地址", self.var_host, 15)
-        add_field(0, 2, "端口", self.var_port, 8)
-        add_field(0, 3, "初始刀数", self.var_knives, 6)
-        add_field(0, 4, "初始电数", self.var_electricity, 6)
-
-        # 插件选择：按钮统一使用启用时的高亮样式，文字固定为“选择插件”。
-        plugin_cell = tk.Frame(form, bg=PANEL)
-        plugin_cell.grid(row=1, column=0, sticky="w", padx=10, pady=7)
-        tk.Label(
-            plugin_cell,
-            text="服务端插件",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Microsoft YaHei UI", 9),
-        ).pack(anchor="w")
-        plugin_row = tk.Frame(plugin_cell, bg=PANEL)
-        plugin_row.pack(anchor="w", pady=(2, 0))
-        self.plugin_btn = tk.Button(
-            plugin_row,
-            text="选择插件",
-            command=self.open_plugin_window,
-            bg=AMBER,
-            fg="#10201f",
-            activebackground="#ffc766",
-            activeforeground="#10201f",
-            relief="flat",
-            padx=14,
-            pady=5,
-            font=("Microsoft YaHei UI", 9, "bold"),
-            cursor="hand2",
-        )
-        self.plugin_btn.pack(side="left")
+        plugins_cell = tk.Frame(form, bg=PANEL)
+        plugins_cell.grid(row=3, column=1, sticky="ew", padx=5, pady=5)
+        self.plugin_summary = tk.StringVar()
+        tk.Label(plugins_cell, textvariable=self.plugin_summary, font=(BODY, 10),
+                 bg=PANEL, fg=MUTED).pack(anchor="w")
+        self.plugin_btn = button(plugins_cell, "选择插件", self.open_plugin_window, "gold", pady=5)
+        self.plugin_btn.pack(fill="x", pady=(3, 0))
         self._update_plugin_button()
+        tk.Frame(form, bg=LINE, height=1).grid(row=4, column=0, columnspan=2, sticky="ew", padx=5, pady=12)
+        self.start_btn = button(form, "启动服务端", self.start_server, "primary", font=(TITLE, 12, "bold"))
+        self.stop_btn = button(form, "停止服务端", self.stop_server, state="disabled", font=(TITLE, 12, "bold"))
+        for i, action in enumerate((self.start_btn, self.stop_btn)):
+            action.grid(row=5, column=i, padx=5, pady=(0, 7), sticky="ew")
 
-        add_field(1, 1, "握手超时（秒）", self.var_hello, 8)
-        add_field(1, 2, "空闲超时（秒）", self.var_idle, 8)
+        self.follow = tk.BooleanVar(value=True)
+        tk.Checkbutton(log.heading, text="自动滚动", variable=self.follow, bg=RAISED, fg=MUTED,
+                       activebackground=RAISED, activeforeground=GOLD, selectcolor=FIELD,
+                       font=(BODY, 9), cursor="hand2").pack(side="right", padx=10)
+        self.log_text = tk.Text(log, wrap="word", state="disabled", bg=FIELD, fg=MUTED,
+                                relief="flat", font=(BODY, 10), height=4, width=20,
+                                padx=12, pady=8, spacing3=5, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(log, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.log_text.pack(fill="both", expand=True)
+        for tag, color in (("event", GOLD), ("warning", CORAL), ("time", "#86aea9")):
+            self.log_text.tag_configure(tag, foreground=color)
+        self._append_line("设置好房间后，点击「启动服务端」。")
+        self._append_line("每局结束后房间保持开放，原班玩家重新准备即可再战。")
 
-        actions = tk.Frame(form, bg=PANEL)
-        actions.grid(row=1, column=3, columnspan=2, sticky="e", padx=10, pady=7)
-        self.start_btn = tk.Button(
-            actions,
-            text="启动服务端",
-            command=self.start_server,
-            bg=MINT,
-            fg="#0b201b",
-            activebackground="#8be0c1",
-            activeforeground="#0b201b",
-            relief="flat",
-            padx=16,
-            pady=6,
-            font=("Microsoft YaHei UI", 10, "bold"),
-            cursor="hand2",
-        )
-        self.start_btn.pack(side="left", padx=(0, 8))
-        self.stop_btn = tk.Button(
-            actions,
-            text="停止服务端",
-            command=self.stop_server,
-            bg="#223c3d",
-            fg=CORAL,
-            activebackground="#2e4c4d",
-            activeforeground=CORAL,
-            relief="flat",
-            padx=16,
-            pady=6,
-            font=("Microsoft YaHei UI", 10),
-            state="disabled",
-            cursor="hand2",
-        )
-        self.stop_btn.pack(side="left")
+        def layout(event: Any) -> None:
+            if event.widget is not root:
+                return
+            w, h = event.width, event.height
+            margin = min(2 * gap, w // 40)
+            top = max(header.winfo_reqheight() + gap, min(int(h * .245), h - left.winfo_reqheight() - gap))
+            band = top - header.winfo_reqheight()
+            self.scene.coords(self._phase_title, w // 2, top - band // 2)
+            self.scene.itemconfigure(self._phase_title, state="normal" if band > 52 * scale else "hidden")
+            height = h - top - gap
+            width = min(int(w * .37), int(460 * scale))
+            right = margin + width + gap
+            seat_height = min(int(height * .41), int(255 * scale))
+            left.place(x=margin, y=top, width=width, height=height)
+            seats.place(x=right, y=top, width=w - right - margin, height=seat_height)
+            log.place(x=right, y=top + seat_height + gap, width=w - right - margin,
+                      height=height - seat_height - gap)
 
-        # 状态行
-        status_bar = tk.Frame(root, bg=BG)
-        status_bar.pack(fill="x", padx=16, pady=(2, 4))
-        self.status_var = tk.StringVar(value="● 未启动")
-        self.status_label = tk.Label(
-            status_bar,
-            textvariable=self.status_var,
-            bg=BG,
-            fg=AMBER,
-            font=("Microsoft YaHei UI", 10, "bold"),
-        )
-        self.status_label.pack(side="left")
-        self.info_var = tk.StringVar(value="")
-        tk.Label(
-            status_bar,
-            textvariable=self.info_var,
-            bg=BG,
-            fg=MUTED,
-            font=("Microsoft YaHei UI", 9),
-            anchor="e",
-        ).pack(side="right")
-
-        # 日志多行文本控件
-        log_title = tk.Label(
-            root,
-            text="服务端日志",
-            bg=BG,
-            fg=INK,
-            font=("Microsoft YaHei UI", 11, "bold"),
-            anchor="w",
-        )
-        log_title.pack(fill="x", padx=16, pady=(6, 2))
-
-        self.log_text = scrolledtext.ScrolledText(
-            root,
-            wrap="word",
-            state="disabled",
-            bg="#081314",
-            fg="#b7d8cf",
-            insertbackground="#b7d8cf",
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=LINE,
-            font=("Consolas", 10),
-            height=28,
-        )
-        self.log_text.pack(fill="both", expand=True, padx=16, pady=(0, 14))
-        self._append_line("等待启动。点击“启动服务端”后，原有服务端日志会显示在此多行文本控件中。")
-        self._append_line("提示：游戏结束后服务端保持运行，等待同一批客户端重新准备开启下一局；点击“停止服务端”或关闭本窗口才会关闭。")
+        root.bind("<Configure>", layout, add="+")
         root.after(100, self._tick)
 
-    # ------------------------------------------------------------------
-    # 日志与状态
-    # ------------------------------------------------------------------
+    def _scroll_area(self, parent: Any) -> Any:
+        """给席位列表和插件列表提供同主题的纵向滚动区域。"""
+        from tkinter import ttk
+
+        tk = self.tk
+        canvas = tk.Canvas(parent, bg=PANEL, highlightthickness=0, width=1, height=1)
+        scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(fill="both", expand=True)
+        rows = tk.Frame(canvas, bg=PANEL)
+        item = canvas.create_window(0, 0, window=rows, anchor="nw")
+        canvas.bind("<Configure>", lambda ev: canvas.itemconfigure(item, width=ev.width))
+        rows.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+
+        def bind_wheel(event: Any) -> None:
+            # 只绑定此列表内的元素，避免滚动日志时移动席位。
+            if str(event.widget).startswith(str(canvas)) and rows.winfo_reqheight() > canvas.winfo_height():
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+        parent.winfo_toplevel().bind("<MouseWheel>", bind_wheel, add="+")
+        return rows
+
+    def _show_seats(self, players: list[tuple[str, str, str]], empty: str = "") -> None:
+        key = (players, empty)
+        if self._seat_key == key:
+            return
+        self._seat_key = key
+        tk = self.tk
+        for widget in self.seats.winfo_children():
+            widget.destroy()
+        if not players:
+            tk.Label(self.seats, text="◇", bg=PANEL, fg=GOLD, font=(TITLE, 24)).pack(pady=(18, 0))
+            tk.Label(self.seats, text=empty, bg=PANEL, fg=MUTED, font=(BODY, 10)).pack(pady=6)
+            return
+        for i, (name, status, color) in enumerate(players):
+            bg = PANEL if i % 2 == 0 else FIELD
+            row = tk.Frame(self.seats, bg=bg)
+            row.pack(fill="x")
+            tk.Label(row, text=f"{i + 1:02}", bg=bg, fg=GOLD, font=("Georgia", 11)).pack(side="left", padx=12)
+            tk.Label(row, image=self._avatars[i % len(self._avatars)], bg=LINE, bd=1).pack(side="left", pady=5)
+            tk.Label(row, text=status, bg=bg, fg=color, font=(BODY, 10)).pack(side="right", padx=12)
+            tk.Label(row, text=name, bg=bg, fg=INK, anchor="w", font=(BODY, 11, "bold")).pack(
+                side="left", fill="x", expand=True, padx=10)
+
+    def copy_address(self) -> None:
+        if self._address:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self._address)
+            self._append_line(f"[界面] 已复制监听地址 {self._address}")
+
     def _append_line(self, line: str) -> None:
         if self._closing:
             return
-        try:
-            self.log_text.configure(state="normal")
-            self.log_text.insert("end", line + "\n")
-            line_count = int(self.log_text.index("end-1c").split(".")[0])
-            if line_count > 4000:
-                self.log_text.delete("1.0", f"{line_count - 4000}.0")
-            self.log_text.see("end")
-            self.log_text.configure(state="disabled")
-        except Exception:
-            pass
+        text = self.log_text
+        text.configure(state="normal")
+        if re.match(r"^\d\d:\d\d:\d\d ", line):
+            text.insert("end", line[:10], "time")
+            line = line[10:]
+        tag = "warning" if line.startswith(("WARNING", "ERROR", "CRITICAL", "[错误]")) else (
+            "event" if line.startswith("[界面]") else ""
+        )
+        text.insert("end", line + "\n", tag)
+        line_count = int(text.index("end-1c").split(".")[0])
+        if line_count > 4000:
+            text.delete("1.0", f"{line_count - 3999}.0")
+        if self.follow.get():
+            text.see("end")
+        text.configure(state="disabled")
 
     def _drain_logs(self) -> None:
-        appended = False
         while True:
             try:
-                line = self.log_queue.get_nowait()
+                self._append_line(self.log_queue.get_nowait())
             except queue.Empty:
-                break
-            self._append_line(line)
-            appended = True
-        # 若无新日志也无需额外处理
+                return
 
     def _update_plugin_button(self) -> None:
-        """插件按钮无论是否已选插件，均保持启用时的高亮样式，文字固定为“选择插件”。"""
-
-        if hasattr(self, "plugin_btn"):
-            try:
-                self.plugin_btn.configure(
-                    text="选择插件",
-                    bg=AMBER,
-                    fg="#10201f",
-                    activebackground="#ffc766",
-                    activeforeground="#10201f",
-                )
-            except Exception:
-                pass
+        self.plugin_summary.set(f"插件  ·  已选 {len(self.selected_plugins)} 项")
 
     def _discover_plugins(self) -> list[dict[str, str]]:
         """运行中遍历 clapgame/plugins 下的插件文件夹（不读取插件根目录 __init__.py）。"""
@@ -432,7 +395,7 @@ class ServerGuiApp:
         items: list[dict[str, str]] = []
         seen: set[str] = set()
         try:
-            available = discover_plugins()
+            available = discover_plugins(load=False)
         except Exception:
             available = []
         for entry in available:
@@ -470,224 +433,73 @@ class ServerGuiApp:
         return items
 
     def open_plugin_window(self) -> None:
-        """弹出独立的插件选择窗口：插件名称、插件描述、右侧“启用”对钩。"""
-
+        """确认后应用插件列表，关闭或取消不影响原选择。"""
         if self.plugin_window is not None:
-            try:
-                if self.plugin_window.winfo_exists():
-                    self.plugin_window.deiconify()
-                    self.plugin_window.lift()
-                    self.plugin_window.focus_force()
-                    return
-            except Exception:
-                pass
-            self.plugin_window = None
-
+            self.plugin_window.lift()
+            return
         tk = self.tk
         win = tk.Toplevel(self.root)
         self.plugin_window = win
-        win.title("选择服务端插件")
+        win.title("ClapGame · 选择服务端插件")
         win.configure(bg=BG)
-        configure_tk_high_dpi(win, 980, 620, 820, 500)
+        configure_tk_high_dpi(win, 810, 500, 660, 390)
         win.transient(self.root)
-
-        tk.Label(
-            win,
-            text="选择服务端插件",
-            bg=BG,
-            fg=INK,
-            font=("Microsoft YaHei UI", 15, "bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(14, 2))
-        tk.Label(
-            win,
-            text="勾选插件右侧的“启用”对钩后点击确定；未勾选的插件不会加载。",
-            bg=BG,
-            fg=MUTED,
-            font=("Microsoft YaHei UI", 9),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(0, 8))
-
-        items = self._discover_plugins()
-        self.plugin_checks = []
-
-        table = tk.Frame(win, bg=PANEL, highlightbackground=LINE, highlightthickness=1)
-        table.pack(fill="both", expand=True, padx=14, pady=(4, 10))
-        table.grid_rowconfigure(1, weight=1)
-        table.grid_columnconfigure(0, weight=1)
-
-        header = tk.Frame(table, bg="#173334")
-        header.grid(row=0, column=0, sticky="ew")
-        header.grid_columnconfigure(0, minsize=200)
-        header.grid_columnconfigure(1, weight=1)
-        header.grid_columnconfigure(2, minsize=116)
-        tk.Label(
-            header, text="插件名称", bg="#173334", fg=MUTED,
-            font=("Microsoft YaHei UI", 9, "bold"), anchor="w",
-        ).grid(row=0, column=0, sticky="w", padx=(12, 8), pady=7)
-        tk.Label(
-            header, text="插件描述", bg="#173334", fg=MUTED,
-            font=("Microsoft YaHei UI", 9, "bold"), anchor="w",
-        ).grid(row=0, column=1, sticky="w", padx=8, pady=7)
-        tk.Label(
-            header, text="启用", bg="#173334", fg=MUTED,
-            font=("Microsoft YaHei UI", 9, "bold"), anchor="center",
-        ).grid(row=0, column=2, sticky="ew", padx=8, pady=7)
-
-        body_wrap = tk.Frame(table, bg=PANEL)
-        body_wrap.grid(row=1, column=0, sticky="nsew")
-        body_wrap.grid_rowconfigure(0, weight=1)
-        body_wrap.grid_columnconfigure(0, weight=1)
-
-        canvas = tk.Canvas(body_wrap, bg=PANEL, highlightthickness=0, bd=0)
-        scrollbar = tk.Scrollbar(body_wrap, orient="vertical", command=canvas.yview)
-        canvas.grid(row=0, column=0, sticky="nsew")
-        scrollbar.grid(row=0, column=1, sticky="ns")
-        canvas.configure(yscrollcommand=scrollbar.set)
-
-        rows = tk.Frame(canvas, bg=PANEL)
-        rows.grid_columnconfigure(0, minsize=200)
-        rows.grid_columnconfigure(1, weight=1)
-        rows.grid_columnconfigure(2, minsize=116)
-        canvas_window = canvas.create_window((0, 0), window=rows, anchor="nw")
-
-        def on_rows_configure(_event: Any = None) -> None:
-            try:
-                canvas.configure(scrollregion=canvas.bbox("all"))
-            except Exception:
-                pass
-
-        def on_canvas_configure(event: Any) -> None:
-            try:
-                canvas.itemconfigure(canvas_window, width=event.width)
-            except Exception:
-                pass
-
-        rows.bind("<Configure>", on_rows_configure)
-        canvas.bind("<Configure>", on_canvas_configure)
-
-        if not items:
-            tk.Label(
-                rows,
-                text="未发现可用插件（clapgame/plugins 目录下没有插件文件夹）。",
-                bg=PANEL,
-                fg=MUTED,
-                font=("Microsoft YaHei UI", 10),
-            ).grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=16)
-        else:
-            for index, item in enumerate(items):
-                row_bg = PANEL if index % 2 == 0 else "#153033"
-                name_label = tk.Label(
-                    rows,
-                    text=item["name"],
-                    bg=row_bg,
-                    fg=AMBER,
-                    font=("Consolas", 10, "bold"),
-                    anchor="nw",
-                    justify="left",
-                    wraplength=170,
-                )
-                name_label.grid(row=index, column=0, sticky="nsew", padx=(12, 8), pady=9)
-                desc_label = tk.Label(
-                    rows,
-                    text=item["description"],
-                    bg=row_bg,
-                    fg=INK,
-                    font=("Microsoft YaHei UI", 9),
-                    anchor="nw",
-                    justify="left",
-                    wraplength=560,
-                )
-                desc_label.grid(row=index, column=1, sticky="nsew", padx=8, pady=9)
-                var = tk.BooleanVar(value=item["spec"] in self.selected_plugins)
-                check = tk.Checkbutton(
-                    rows,
-                    text="启用",
-                    variable=var,
-                    bg=row_bg,
-                    fg=INK,
-                    selectcolor="#0b191a",
-                    activebackground=row_bg,
-                    activeforeground=AMBER,
-                    highlightthickness=0,
-                    font=("Microsoft YaHei UI", 9),
-                    cursor="hand2",
-                )
-                check.grid(row=index, column=2, sticky="n", padx=8, pady=6)
-                self.plugin_checks.append((item["spec"], var))
-
+        brand(win, "选择服务端插件").pack(fill="x")
         footer = tk.Frame(win, bg=BG)
-        footer.pack(fill="x", padx=14, pady=(0, 14))
-        tk.Label(
-            footer,
-            text="提示：插件由服务端决定，启用后会在下一次启动服务端时生效。",
-            bg=BG,
-            fg=MUTED,
-            font=("Microsoft YaHei UI", 9),
-        ).pack(side="left")
+        footer.pack(side="bottom", fill="x", padx=18, pady=14)
+        tk.Label(footer, text="所选插件在启动服务端时生效", bg=BG, fg=MUTED,
+                 font=(BODY, 10)).pack(side="left")
+        table = section(win, "可用插件")
+        table.pack(fill="both", expand=True, padx=18, pady=(6, 0))
+        rows = self._scroll_area(table)
+        rows.grid_columnconfigure(1, weight=1)
+        self.plugin_checks = []
+        descriptions = []
+        for i, item in enumerate(self._discover_plugins()):
+            bg = PANEL if i % 2 == 0 else FIELD
+            var = tk.BooleanVar(value=item["spec"] in self.selected_plugins)
+            self.plugin_checks.append((item["spec"], var))
+            tk.Label(rows, text=item["name"], bg=bg, fg=GOLD, font=(BODY, 11, "bold"),
+                     wraplength=int(148 * self._scale), anchor="w", justify="left",
+                     padx=12, pady=15).grid(row=i, column=0, sticky="nsew")
+            desc = tk.Label(rows, text=item["description"], bg=bg, fg=INK, font=(BODY, 10),
+                            wraplength=360, anchor="w", justify="left", padx=10, pady=14)
+            desc.grid(row=i, column=1, sticky="nsew")
+            descriptions.append(desc)
+            tk.Checkbutton(rows, text="启用", variable=var, font=(BODY, 10), bg=bg, fg=GOLD,
+                           activebackground=bg, activeforeground=INK, selectcolor=FIELD,
+                           cursor="hand2", padx=14).grid(row=i, column=2, sticky="nsew")
+        if not descriptions:
+            tk.Label(rows, text="未发现可用插件", bg=PANEL, fg=MUTED).grid(row=0, column=1, pady=18)
 
-        def close_window() -> None:
+        def resize(_event: Any) -> None:
+            width = max(160, rows.grid_bbox(1, 0)[2] - 24)
+            for label in descriptions:
+                if label.cget("wraplength") != width:
+                    label.configure(wraplength=width)
+
+        rows.bind("<Configure>", resize, add="+")
+
+        def close_window(_event: Any = None) -> None:
             self.plugin_checks = []
             self.plugin_window = None
-            try:
-                win.destroy()
-            except Exception:
-                pass
+            win.destroy()
 
         def confirm() -> None:
-            self.selected_plugins = [
-                spec for spec, var in self.plugin_checks if bool(var.get())
-            ]
+            self.selected_plugins = [spec for spec, var in self.plugin_checks if var.get()]
             self._update_plugin_button()
-            enabled_text = "、".join(self.selected_plugins) if self.selected_plugins else "无"
-            self._append_line(f"[界面] 插件选择已更新：{enabled_text}")
+            self._append_line("[界面] 已选择插件：" + ("、".join(self.selected_plugins) or "无"))
             close_window()
 
-        tk.Button(
-            footer,
-            text="确定",
-            command=confirm,
-            bg=MINT,
-            fg="#0b201b",
-            activebackground="#8be0c1",
-            activeforeground="#0b201b",
-            relief="flat",
-            padx=18,
-            pady=5,
-            font=("Microsoft YaHei UI", 9, "bold"),
-            cursor="hand2",
-        ).pack(side="right")
-        tk.Button(
-            footer,
-            text="取消",
-            command=close_window,
-            bg="#223c3d",
-            fg=INK,
-            activebackground="#2e4c4d",
-            activeforeground=INK,
-            relief="flat",
-            padx=18,
-            pady=5,
-            font=("Microsoft YaHei UI", 9),
-            cursor="hand2",
-        ).pack(side="right", padx=(0, 8))
-
+        button(footer, "确定", confirm, "primary", width=8).pack(side="right")
+        button(footer, "取消", close_window, width=8).pack(side="right", padx=10)
+        win.bind("<Escape>", close_window)
         win.protocol("WM_DELETE_WINDOW", close_window)
+        win.grab_set()
 
     def _set_inputs_enabled(self, enabled: bool) -> None:
-        state = "normal" if enabled else "disabled"
-        for entry in self.entries:
-            try:
-                entry.configure(state=state)
-            except Exception:
-                pass
-        if hasattr(self, "plugin_btn"):
-            try:
-                self.plugin_btn.configure(state=state)
-                if enabled:
-                    self._update_plugin_button()
-            except Exception:
-                pass
+        for widget in [*self.entries, self.plugin_btn]:
+            widget.configure(state="normal" if enabled else "disabled")
 
     def _read_config(self) -> dict[str, Any]:
         def parse_int(var: Any, label: str, minimum: int | None = None, maximum: int | None = None) -> int:
@@ -752,7 +564,7 @@ class ServerGuiApp:
         self.stop_btn.configure(state="normal")
         self._set_inputs_enabled(False)
         self.status_var.set("● 启动中……")
-        self.status_label.configure(fg=AMBER)
+        self.status_label.configure(fg=GOLD)
         runner = ServerRunner(**config)
         self.runner = runner
         try:
@@ -764,8 +576,11 @@ class ServerGuiApp:
             self._reset_to_stopped()
             return
         actual_port = runner.server.port if runner.server is not None else config["port"]
-        self.status_var.set(f"● 运行中：{config['host']}:{actual_port}")
-        self.status_label.configure(fg=MINT)
+        self._address = f"{config['host']}:{actual_port}"
+        self.copy_btn.configure(state="normal")
+        self.status_var.set(f"● 运行中　{self._address}")
+        self.status_label.configure(fg=JADE)
+        self.scene.itemconfigure(self._phase_title, text="大厅等待")
         self._append_line(
             f"[界面] 服务端已启动，监听 {config['host']}:{actual_port}（N={config['max_players']}）"
         )
@@ -785,8 +600,12 @@ class ServerGuiApp:
         self.stop_btn.configure(state="disabled")
         self._set_inputs_enabled(True)
         self.status_var.set("● 未启动")
-        self.status_label.configure(fg=AMBER)
-        self.info_var.set("")
+        self.status_label.configure(fg=GOLD)
+        self._address = ""
+        self.copy_btn.configure(state="disabled")
+        self.scene.itemconfigure(self._phase_title, text="创建房间")
+        self.info_var.set("尚未开房")
+        self._show_seats([], "启动服务端后，玩家可通过监听地址加入。")
 
     def _tick(self) -> None:
         if self._closing:
@@ -814,27 +633,34 @@ class ServerGuiApp:
         snap = runner.snapshot()
         if not snap:
             return
-        phase = PHASE_NAMES.get(str(snap.get("phase")), str(snap.get("phase")))
+        phase = PHASE_NAMES.get(snap["phase"], snap["phase"])
         state = snap.get("state") or {}
+        roster = {player["id"]: player for player in state.get("players", [])}
+        ready = set(snap["ready_players"])
+        seats = []
+        for player in snap["players"]:
+            name = player["id"]
+            if snap["phase"] == "ready":
+                status, color = ("已准备", JADE) if name in ready else ("等待准备", GOLD)
+            elif name in roster:
+                p = roster[name]
+                if p["alive"]:
+                    status, color = f"存活   ♥ {p['hp']} / {p['max_hp']}", JADE
+                else:
+                    status, color = "已阵亡", CORAL
+            else:
+                status, color = "已入席", INK
+            seats.append((name, status, color))
+        self._show_seats(seats, "等待玩家加入牌桌")
         turn = state.get("turn")
-        turn_text = f"第 {turn} 回合" if turn is not None else "第 — 回合"
+        progress = f"第 {snap['match_number']} 局"
+        if turn:
+            progress += f" · 第 {turn} 回合"
         winner = state.get("winner")
-        players = snap.get("players") or []
-        if state.get("players"):
-            pieces = []
-            for player in state.get("players", []):
-                status = "存活" if player.get("alive") else "死亡"
-                pieces.append(f"{player.get('id')}({status})")
-            players_text = "、".join(pieces)
-        else:
-            players_text = "、".join(str(p.get("id")) for p in players) or "无"
-        info = (
-            f"阶段：{phase} ｜ 玩家：{snap.get('player_count', 0)}/{snap.get('max_players')} "
-            f"（{players_text}） ｜ {turn_text}"
-        )
         if winner:
-            info += f" ｜ 胜者：{winner}"
-        self.info_var.set(info)
+            progress += f" · 胜者 {winner}"
+        self.scene.itemconfigure(self._phase_title, text=phase)
+        self.info_var.set(f"{progress}　{len(seats)} / {snap['max_players']} 人")
 
     def on_close(self) -> None:
         if self._closing:

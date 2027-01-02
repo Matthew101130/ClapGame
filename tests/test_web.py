@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from urllib import error, request
 
 from clapgame import InvalidActionError
@@ -27,7 +29,7 @@ class GameSessionTests(unittest.TestCase):
         )
         self.assertEqual(state["turn"], 0)
         self.assertFalse(state["can_resolve"])
-        self.assertEqual(len(state["skills"]), 14)
+        self.assertEqual(len(state["skills"]), 20)
         skill_ids = {skill["skill_id"] for skill in state["skills"]}
         for skill_id in (
             "discharge",
@@ -35,6 +37,12 @@ class GameSessionTests(unittest.TestCase):
             "wormhole",
             "black_hole",
             "quasar",
+            "buy_water",
+            "buy_blade",
+            "deploy",
+            "cut",
+            "spray",
+            "parry",
         ):
             self.assertIn(skill_id, skill_ids)
         self.assertNotIn("suicide", skill_ids)
@@ -59,14 +67,14 @@ class GameSessionTests(unittest.TestCase):
     def test_submit_cancel_and_resolve(self):
         session = GameSession(player_count=2, starting_knives=1)
 
-        state = session.submit("A", "杀", targets=["B"], amount=1)
+        state = session.submit("A", "杀", targets=["B"], params={"knives": 1})
         self.assertIsNotNone(state["players"][0]["pending"])
         self.assertFalse(state["can_resolve"])
 
         state = session.cancel("A")
         self.assertIsNone(state["players"][0]["pending"])
 
-        session.submit("A", "杀", targets=["B"], amount=1)
+        session.submit("A", "杀", targets=["B"], params={"knives": 1})
         state = session.submit("B", "买刀")
         self.assertTrue(state["can_resolve"])
 
@@ -80,7 +88,7 @@ class GameSessionTests(unittest.TestCase):
     def test_winner_and_game_over_in_state(self):
         session = GameSession(player_count=2, starting_knives=1)
 
-        session.submit("A", "杀", targets=["B"], amount=1)
+        session.submit("A", "杀", targets=["B"], params={"knives": 1})
         session.submit("B", "买刀")
         state = session.resolve()
 
@@ -93,7 +101,7 @@ class GameSessionTests(unittest.TestCase):
         session = GameSession(player_count=2, starting_knives=1)
 
         state = session.submit(
-            "A", "杀", targets=["B"], amount=1, use_self_damage=True
+            "A", "杀", targets=["B"], params={"knives": 1}, use_self_damage=True
         )
         pending = state["players"][0]["pending"]
         self.assertTrue(pending["use_self_damage"])
@@ -111,7 +119,15 @@ class GameSessionTests(unittest.TestCase):
     def test_submit_accepts_params_and_exposes_param_costs(self):
         session = GameSession(player_count=3, starting_knives=2)
         skills = {skill["skill_id"]: skill for skill in session.state()["skills"]}
-        self.assertEqual(skills["kill"]["cost"]["param_costs"]["fish"], "fish")
+        for skill in skills.values():
+            self.assertNotIn("amount_resource", skill["cost"])
+            self.assertNotIn("amount_minimum", skill["cost"])
+        self.assertEqual(skills["charge"]["cost"]["param_specs"], {})
+        self.assertEqual(skills["spray"]["cost"]["param_specs"]["water"]["maximum"], 3)
+        kill = skills["kill"]["cost"]
+        self.assertEqual(list(kill["param_specs"]), ["knives", "fish", "ice_fish", "roast_fish"])
+        self.assertEqual(kill["param_specs"]["knives"]["label"], "刀的使用量")
+        self.assertEqual(kill["param_costs"]["fish"], "fish")
         self.assertTrue(skills["eat_fish"]["usable_when_dead"])
         self.assertFalse(skills["kill"]["usable_when_dead"])
 
@@ -127,7 +143,7 @@ class GameSessionTests(unittest.TestCase):
     def test_dead_player_can_submit_eat_fish(self):
         session = GameSession(player_count=3, starting_knives=2)
 
-        session.submit("B", "杀", targets=["A"], amount=1)
+        session.submit("B", "杀", targets=["A"], params={"knives": 1})
         session.submit("A", "买刀")
         session.submit("C", "买刀")
         state = session.resolve()
@@ -201,8 +217,12 @@ class WebServerTests(unittest.TestCase):
             data=data,
             headers=headers,
         )
-        with request.urlopen(req) as response:
-            return response.status, response.read().decode("utf-8")
+        try:
+            with request.urlopen(req, timeout=5) as response:
+                return response.status, response.read().decode("utf-8")
+        except error.HTTPError as exc:
+            self.addCleanup(exc.close)
+            raise
 
     def test_index_and_full_api_flow(self):
         status, body = self._request("/")
@@ -234,7 +254,7 @@ class WebServerTests(unittest.TestCase):
 
         status, body = self._request(
             "/api/submit",
-            {"player_id": "A", "skill_id": "杀", "targets": ["B"], "amount": 1},
+            {"player_id": "A", "skill_id": "杀", "targets": ["B"], "params": {"knives": 1}},
         )
         self.assertEqual(status, 200)
         self.assertIsNotNone(json.loads(body)["players"][0]["pending"])
@@ -245,7 +265,7 @@ class WebServerTests(unittest.TestCase):
 
         self._request(
             "/api/submit",
-            {"player_id": "A", "skill_id": "杀", "targets": ["B"], "amount": 1},
+            {"player_id": "A", "skill_id": "杀", "targets": ["B"], "params": {"knives": 1}},
         )
         status, body = self._request(
             "/api/submit",
@@ -263,11 +283,84 @@ class WebServerTests(unittest.TestCase):
         self.assertTrue(state["game_over"])
         self.assertFalse(state["can_resolve"])
 
+    def test_stale_page_cannot_change_new_game(self):
+        old_id = json.loads(self._request("/api/state")[1])["session_id"]
+        _, body = self._request("/api/new", {"session_id": old_id, "player_count": 2})
+        current = json.loads(body)
+        current_id = current["session_id"]
+        self.assertNotEqual(old_id, current_id)
+        for path, payload in (
+            ("/api/submit", {"player_id": "A", "skill_id": "买刀"}),
+            ("/api/cancel", {"player_id": "A"}),
+            ("/api/resolve", {}),
+            ("/api/buff_choose", {"player_id": "A", "buff_id": "furina"}),
+            ("/api/buff_answer", {"question_id": "buffq-1", "use": False}),
+            ("/api/new", {"use_buffs_plugin": True}),
+        ):
+            with self.subTest(path=path):
+                with self.assertRaises(error.HTTPError) as caught:
+                    self._request(path, {"session_id": old_id, **payload})
+                self.assertEqual(caught.exception.code, 409)
+                self.assertEqual(json.load(caught.exception)["state"], current)
+        self.assertEqual(json.loads(self._request("/api/state")[1]), current)
+        _, body = self._request(
+            "/api/submit", {"session_id": current_id, "player_id": "A", "skill_id": "买刀"}
+        )
+        updated = json.loads(body)
+        self.assertGreater(updated["revision"], current["revision"])
+        self.assertEqual(updated["players"][0]["pending"]["skill_id"], "buy_knife")
+
+    def test_new_game_interrupts_pending_buff_resolution(self):
+        _, body = self._request(
+            "/api/new", {"player_count": 3, "starting_knives": 1, "use_buffs_plugin": True}
+        )
+        original = json.loads(body)
+        old_id = original["session_id"]
+
+        def post(path, **payload):
+            return self._request(path, {"session_id": old_id, **payload})
+
+        picks = {"A": "nahida", "B": "furina", "C": "wanderer"}
+        for pid in original["buff"]["order"]:
+            post("/api/buff_choose", player_id=pid, buff_id=picks[pid])
+        post("/api/submit", player_id="A", skill_id="买刀")
+        post("/api/submit", player_id="B", skill_id="杀", targets=["A"], params={"knives": 1})
+        post("/api/submit", player_id="C", skill_id="买刀")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            previous = pool.submit(post, "/api/resolve")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                state = json.loads(self._request("/api/state")[1])
+                if state["buff"]["question"]:
+                    break
+                time.sleep(0.01)
+            else:
+                self.fail("未收到等待回答的角色技能询问")
+            self.assertTrue(state["resolving"])
+            self.assertEqual(state["buff"]["question"]["player_id"], "A")
+            with self.assertRaises(error.HTTPError) as caught:
+                post("/api/cancel", player_id="B")
+            self.assertEqual(caught.exception.code, 400)
+            _, body = post("/api/new", player_count=2)
+            current = json.loads(body)
+            with self.assertRaises(error.HTTPError) as caught:
+                previous.result(timeout=2)
+            self.assertEqual(caught.exception.code, 409)
+            self.assertEqual(json.load(caught.exception)["state"], current)
+
+        self.assertNotEqual(current["session_id"], old_id)
+        self.assertFalse(current["resolving"])
+        self.assertIsNone(current["buff"])
+        self.assertEqual([p["max_hp"] for p in current["players"]], [1, 1])
+        self.assertEqual(len(current["skills"]), 20)
+        self.assertEqual(current["history"], [])
+        self.assertEqual(json.loads(self._request("/api/state")[1]), current)
+
     def test_api_errors_return_400(self):
         with self.assertRaises(error.HTTPError) as caught:
             self._request(
                 "/api/submit",
-                {"player_id": "A", "skill_id": "杀", "targets": ["B"], "amount": 1},
+                {"player_id": "A", "skill_id": "杀", "targets": ["B"], "params": {"knives": 1}},
             )
         self.assertEqual(caught.exception.code, 400)
         payload = json.loads(caught.exception.read().decode("utf-8"))
@@ -294,13 +387,14 @@ class WebServerTests(unittest.TestCase):
                 "player_id": "A",
                 "skill_id": "杀",
                 "targets": ["B"],
-                "amount": 1,
-                "params": {"fish": 1},
+                "params": {"knives": 1, "fish": 1},
             },
         )
         self.assertEqual(status, 200)
         state = json.loads(body)
-        self.assertEqual(state["players"][0]["pending"]["params"], {"fish": 1})
+        pending = state["players"][0]["pending"]
+        self.assertNotIn("amount", pending)
+        self.assertEqual(pending["params"], {"knives": 1, "fish": 1})
 
         self._request(
             "/api/submit",
@@ -310,6 +404,7 @@ class WebServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         state = json.loads(body)
         self.assertFalse(state["players"][1]["alive"])
+        self.assertEqual(state["history"][0]["actions"]["A"], pending)
         self.assertEqual(state["history"][0]["final_segments"]["B"], [2])
         self.assertEqual(state["history"][0]["hp_loss"]["B"], 1)
         self.assertEqual(state["winner"], "A")
@@ -330,7 +425,7 @@ class WebServerTests(unittest.TestCase):
                 "player_id": "A",
                 "skill_id": "杀",
                 "targets": ["B"],
-                "amount": 1,
+                "params": {"knives": 1},
                 "use_self_damage": True,
             },
         )

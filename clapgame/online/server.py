@@ -17,18 +17,24 @@ import contextlib
 import logging
 import signal
 import sys
+import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from ..core.engine import GameEngine
 from ..core.errors import ClapGameError
-from ..core.plugins import discover_plugins, load_plugin
+from ..core.plugins import load_plugin
 from ..skills.basic import install_builtin_skills
 from .protocol import (
     DEFAULT_HOST,
     MAX_MESSAGE_BYTES,
     MSG_ACTION,
     MSG_ACTION_ACCEPTED,
+    MSG_BUFF_ANSWER,
+    MSG_BUFF_CHOOSE,
+    MSG_BUFF_QUESTION,
+    MSG_BUFF_QUESTION_RESULT,
+    MSG_BUFF_UPDATE,
     MSG_ERROR,
     MSG_GAME_ABORTED,
     MSG_GAME_START,
@@ -52,7 +58,7 @@ from .protocol import (
     encode_message,
 )
 from .game_flow import GameFlow, GameFlowError
-from .serialize import serialize_action
+from .serialize import parse_action_params, serialize_action
 
 logger = logging.getLogger("clapgame.online.server")
 
@@ -124,6 +130,9 @@ class OnlineGameServer:
         self._shutting_down = False
         self.loop: asyncio.AbstractEventLoop | None = None
         self._closed_event: asyncio.Event | None = None
+        self._buff_question: dict[str, Any] | None = None
+        self._buff_question_future: asyncio.Future | None = None
+        self._resolving = False
 
     # 兼容旧的只读访问（状态由 GameFlow 控制）。
     @property
@@ -157,22 +166,10 @@ class OnlineGameServer:
                 load_plugin(spec)
             except Exception as exc:
                 raise ValueError(f"服务端插件配置无效：{spec}（{exc}）") from exc
-        # 运行时遍历 plugins 文件夹，发现全部可启用的插件。
-        try:
-            available = discover_plugins()
-        except Exception as exc:  # pragma: no cover - 防御性兜底
-            logger.warning("扫描插件目录失败：%s", exc)
-            available = []
-        if available:
-            logger.info(
-                "扫描插件目录发现可启用插件：%s",
-                "、".join(
-                    f"{item['id']}（{item['name']}）" for item in available
-                ),
-            )
         self._shutting_down = False
         self.loop = asyncio.get_running_loop()
         self._closed_event = asyncio.Event()
+        self.flow.buff_question_provider = self._ask_buff_question_sync
         self._tcp_server = await asyncio.start_server(
             self._handle_connection,
             self.host,
@@ -279,7 +276,7 @@ class OnlineGameServer:
         try:
             if self._shutting_down:
                 return
-            # 人数已满或已进入准备/游戏阶段时，立即拒绝多余连接。
+            # 准备阶段仍可补位，开局后关闭入场。
             early_rejection = self._check_join_allowed("")
             if early_rejection is not None:
                 code, message = early_rejection
@@ -356,7 +353,10 @@ class OnlineGameServer:
                     exclude=conn,
                 )
 
-                if len(self.players) >= self.max_players:
+                if self.phase == self.PHASE_READY:
+                    self.flow.fill_seat(player_id)
+                    await self._broadcast_ready_locked()
+                elif len(self.players) >= self.max_players:
                     await self._enter_ready_phase_locked()
 
             await self._read_loop(conn)
@@ -493,16 +493,12 @@ class OnlineGameServer:
 
         if self._shutting_down:
             return "SERVER_SHUTDOWN", "服务端正在关闭，拒绝新连接"
-        if self.phase == self.PHASE_LOBBY and len(self.players) >= self.max_players:
+        if self.phase == self.PHASE_CLOSED:
+            return "ROOM_CLOSED", "服务端已关闭，不再接受新连接"
+        if len(self.players) >= self.max_players:
             return "ROOM_FULL", f"房间已满（{self.max_players}/{self.max_players}），拒绝多余连接"
-        if self.phase != self.PHASE_LOBBY:
-            if self.phase == self.PHASE_CLOSED:
-                return "ROOM_CLOSED", "服务端已关闭，不再接受新连接"
-            phase_text = {
-                self.PHASE_READY: "准备阶段",
-                self.PHASE_PLAYING: "游戏进行中",
-            }.get(self.phase, self.phase)
-            return "ROOM_FULL", f"房间人数已满（{self.max_players}/{self.max_players}），当前处于{phase_text}，拒绝多余连接"
+        if self.phase not in (self.PHASE_LOBBY, self.PHASE_READY):
+            return "ROOM_FULL", "游戏进行中，请等待下一局准备时加入"
         if requested_name and requested_name in self.players:
             return (
                 "DUPLICATE_PLAYER",
@@ -569,6 +565,13 @@ class OnlineGameServer:
                 )
                 continue
 
+            if payload.get("type") == MSG_BUFF_ANSWER:
+                # 回合结算线程等待回答时服务端仍持有主锁，回答必须绕过主锁直接处理。
+                await self._handle_buff_answer_nolock(conn, payload)
+                continue
+            if payload.get("type") in ("leave", "quit"):
+                return
+
             async with self._lock:
                 if self._shutting_down:
                     return
@@ -587,11 +590,10 @@ class OnlineGameServer:
             await self._handle_ready_locked(conn)
         elif message_type == MSG_ACTION:
             await self._handle_action_locked(conn, payload)
+        elif message_type == MSG_BUFF_CHOOSE:
+            await self._handle_buff_choose_locked(conn, payload)
         elif message_type == MSG_PING:
             await self._send_json(conn, {"type": MSG_PONG})
-        elif message_type in ("leave", "quit"):
-            # 交由连接关闭流程处理；直接关闭 writer 让读循环结束。
-            await self._close_connection(conn, wait=False)
         else:
             await self._send_error(
                 conn,
@@ -627,7 +629,7 @@ class OnlineGameServer:
             self.flow.match_number,
             conn.player_id,
             len(self.flow.ready),
-            self.max_players,
+            len(self.players),
         )
         await self._broadcast(
             {
@@ -655,6 +657,9 @@ class OnlineGameServer:
             self.max_players,
             self.flow.match_number,
         )
+        await self._broadcast_ready_locked()
+
+    async def _broadcast_ready_locked(self) -> None:
         await self._broadcast_plugins_locked()
         await self._broadcast(
             {
@@ -664,7 +669,10 @@ class OnlineGameServer:
                 "phase": self.phase,
                 "match_number": self.flow.match_number,
                 "plugins": self.plugin_info,
-                "message": "人数已满，请所有玩家发送准备（ready）",
+                "ready_players": self._ordered_ready(),
+                "waiting_players": self._ordered_waiting(),
+                "state": self.flow.state_with_plugins(),
+                "message": "已进入准备阶段，请发送准备（ready）",
             }
         )
 
@@ -703,6 +711,16 @@ class OnlineGameServer:
                 "message": "游戏开始：第 0 回合为特殊时间状态，出招将从第 1 回合开始",
             }
         )
+        if self.flow.buff_selection_active():
+            await self._broadcast(
+                {
+                    "type": MSG_BUFF_UPDATE,
+                    "state": initial_state,
+                    "selection_active": True,
+                    "message": "请按随机顺序选择 buff",
+                }
+            )
+            return
         # 第 0 回合特殊时间状态结束后，进入第 1 回合并通知所有客户端开始出招。
         action_state = self.flow.begin_first_turn()
         await self._broadcast(
@@ -715,13 +733,161 @@ class OnlineGameServer:
             }
         )
 
+    async def _handle_buff_choose_locked(
+        self, conn: ClientConnection, payload: dict[str, Any]
+    ) -> None:
+        if self._resolving:
+            await self._send_error(
+                conn, "INVALID_STATE", "回合正在结算中，不能选择 buff", fatal=False
+            )
+            return
+        buff_id = payload.get("buff_id")
+        if not isinstance(buff_id, str) or not buff_id:
+            await self._send_error(
+                conn, "INVALID_ACTION", "buff_choose 缺少非空字符串字段 buff_id", fatal=False
+            )
+            return
+        try:
+            state = self.flow.choose_buff(conn.player_id, buff_id)
+        except GameFlowError as exc:
+            await self._send_error(conn, exc.code, exc.message, fatal=False)
+            return
+        await self._broadcast_selection_locked(state, f"玩家 {conn.player_id} 选择了 buff")
+
+    async def _broadcast_selection_locked(self, state: dict[str, Any], message: str) -> None:
+        active = self.flow.buff_selection_active()
+        await self._broadcast(
+            {
+                "type": MSG_BUFF_UPDATE,
+                "state": state,
+                "selection_active": active,
+                "message": (
+                    message
+                    if active
+                    else "所有玩家已完成 buff 选择"
+                ),
+            }
+        )
+        if not active:
+            action_state = self.flow.begin_first_turn()
+            await self._broadcast(
+                {
+                    "type": MSG_TURN_START,
+                    "turn": action_state["turn"],
+                    "match_number": self.flow.match_number,
+                    "state": action_state,
+                    "message": "第 1 回合开始，请所有存活玩家出招",
+                }
+            )
+
+    def _ask_buff_question_sync(
+        self, question: dict[str, Any], timeout: float
+    ) -> dict[str, Any] | None:
+        """供工作线程中的引擎调用：把提问调度回事件循环并等待玩家回答。"""
+
+        loop = self.loop
+        if loop is None or loop.is_closed():
+            return None
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                self._ask_buff_question(question, timeout), loop
+            )
+            return future.result(timeout=float(timeout) + 2.0)
+        except Exception:
+            return None
+
+    async def _ask_buff_question(
+        self, question: dict[str, Any], timeout: float
+    ) -> dict[str, Any] | None:
+        owner = self.players.get(question["player_id"])
+        if owner is None or owner.closed:
+            return {"use": False}
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        payload = dict(question)
+        payload["expires_at"] = time.time() + float(timeout)
+        self._buff_question = payload
+        self._buff_question_future = future
+        await self._broadcast(
+            {
+                "type": MSG_BUFF_QUESTION,
+                "question": payload,
+                "timeout": float(timeout),
+                "expires_at": payload["expires_at"],
+            }
+        )
+        response: dict[str, Any] | None = None
+        try:
+            response = await asyncio.wait_for(future, timeout=float(timeout))
+        except asyncio.TimeoutError:
+            response = None
+        finally:
+            self._buff_question = None
+            self._buff_question_future = None
+        await self._broadcast(
+            {
+                "type": MSG_BUFF_QUESTION_RESULT,
+                "question_id": question.get("id"),
+                "player_id": question.get("player_id"),
+                "use": bool(response and response.get("use")),
+                "target": response.get("target") if response else None,
+            }
+        )
+        return response
+
+    async def _handle_buff_answer_nolock(
+        self, conn: ClientConnection, payload: dict[str, Any]
+    ) -> None:
+        future = self._buff_question_future
+        question = self._buff_question
+        if future is None or question is None or future.done():
+            await self._send_error(
+                conn, "NO_BUFF_QUESTION", "当前没有待回答的 buff 提问", fatal=False
+            )
+            return
+        if question.get("player_id") != conn.player_id:
+            await self._send_error(
+                conn, "INVALID_BUFF_ANSWER", "该 buff 提问不属于你", fatal=False
+            )
+            return
+        question_id = payload.get("question_id")
+        if question_id is not None and question_id != question.get("id"):
+            await self._send_error(
+                conn, "INVALID_BUFF_ANSWER", "buff 提问已过期", fatal=False
+            )
+            return
+        use = payload.get("use", False)
+        if not isinstance(use, bool):
+            await self._send_error(
+                conn, "INVALID_BUFF_ANSWER", "use 必须是布尔值", fatal=False
+            )
+            return
+        target = payload.get("target")
+        if use and question.get("requires_target"):
+            allowed = {item.get("id") for item in question.get("targets", [])}
+            if not isinstance(target, str) or target not in allowed:
+                await self._send_error(
+                    conn, "INVALID_BUFF_ANSWER", "请选择合法的目标玩家", fatal=False
+                )
+                return
+        response: dict[str, Any] = {"use": use}
+        if use and isinstance(target, str):
+            response["target"] = target
+        if not future.done():
+            future.set_result(response)
+
     async def _handle_action_locked(
         self, conn: ClientConnection, payload: dict[str, Any]
     ) -> None:
+        if self._resolving:
+            await self._send_error(
+                conn, "INVALID_STATE", "回合正在结算中，不能出招", fatal=False
+            )
+            return
         skill_id = payload.get("skill_id")
         if not isinstance(skill_id, str) or not skill_id:
             await self._send_error(
-                conn, "INVALID_ACTION", "出招消息缺少非空字符串字段 skill_id", fatal=False
+                conn, "INVALID_ACTION", "请选择技能", fatal=False
             )
             return
 
@@ -735,27 +901,6 @@ class OnlineGameServer:
         ):
             await self._send_error(
                 conn, "INVALID_ACTION", "targets 必须是玩家 ID 字符串列表", fatal=False
-            )
-            return
-
-        amount = payload.get("amount", 0)
-        if not isinstance(amount, int) or isinstance(amount, bool):
-            await self._send_error(
-                conn, "INVALID_ACTION", "amount 必须是整数", fatal=False
-            )
-            return
-
-        params = payload.get("params", {})
-        if params is None:
-            params = {}
-        if not isinstance(params, dict) or not all(
-            isinstance(key, str) for key in params
-        ):
-            await self._send_error(
-                conn,
-                "INVALID_ACTION",
-                "params 必须是键为字符串的对象",
-                fatal=False,
             )
             return
 
@@ -777,8 +922,7 @@ class OnlineGameServer:
                 conn.player_id,
                 skill_id,
                 list(targets),
-                amount,
-                params=params,
+                params=parse_action_params(payload),
                 use_self_damage=use_self_damage,
                 self_damage=self_damage,
             )
@@ -806,7 +950,7 @@ class OnlineGameServer:
             self.flow.match_number,
             game.turn,
             conn.player_id,
-            action.skill_id,
+            action_dict["name"],
             submitted_count,
             len(alive_ids),
         )
@@ -822,8 +966,21 @@ class OnlineGameServer:
             },
         )
 
-        if self.flow.is_turn_complete():
-            await self._resolve_turn_locked()
+        self._schedule_resolution_locked()
+
+    def _schedule_resolution_locked(self) -> None:
+        if not self._resolving and self.flow.is_turn_complete():
+            # 结算可能阻塞等待回合外 buff 询问；放到独立任务中执行，
+            # 让当前连接（以及其他连接）的读循环继续处理 buff_answer。
+            self._resolving = True
+            asyncio.create_task(self._resolve_turn_task())
+
+    async def _resolve_turn_task(self) -> None:
+        try:
+            async with self._lock:
+                await self._resolve_turn_locked()
+        finally:
+            self._resolving = False
 
     async def _resolve_turn_locked(self) -> None:
         if self.flow.game is None:
@@ -831,7 +988,15 @@ class OnlineGameServer:
         turn_number = self.flow.game.turn
         match_number = self.flow.match_number
         try:
-            outcome = self.flow.resolve_turn()
+            result = await asyncio.to_thread(self.flow.resolve_actions)
+            # 回合外询问持锁期间也可能有人离开，在生成下一回合快照前处理。
+            for conn in list(self.players.values()):
+                if conn.closed:
+                    await self._detach(conn)
+            if not self.players:
+                self._reset_lobby_locked()
+                return
+            outcome = self.flow.finish_turn(result)
         except Exception as exc:  # pragma: no cover - 防御性兜底
             logger.exception("第 %d 回合结算失败：%s", turn_number, exc)
             await self._abort_game_locked(
@@ -875,77 +1040,70 @@ class OnlineGameServer:
                 "本局结束，已自动开启第 %d 局，等待所有玩家重新准备",
                 self.flow.match_number,
             )
-            await self._broadcast(
-                {
-                    "type": MSG_REMATCH,
-                    "phase": self.flow.phase,
-                    "match_number": self.flow.match_number,
-                    "state": outcome.rematch_state,
-                    "plugins": self.plugin_info,
-                    "ready_players": self.flow.ordered_ready(),
-                    "waiting_players": self.flow.ordered_waiting(),
-                    "max_players": self.max_players,
-                    "message": "本局结束，请所有玩家重新准备，开启新一局游戏",
-                }
-            )
+            await self._broadcast_rematch_locked(outcome.rematch_state)
+
+    async def _broadcast_rematch_locked(self, state: dict[str, Any] | None) -> None:
+        await self._broadcast({
+            "type": MSG_REMATCH,
+            "phase": self.flow.phase,
+            "match_number": self.flow.match_number,
+            "state": state,
+            "plugins": self.plugin_info,
+            "ready_players": self.flow.ordered_ready(),
+            "waiting_players": self.flow.ordered_waiting(),
+            "max_players": self.max_players,
+            "message": "本局结束，请所有玩家重新准备，开启新一局游戏",
+        })
 
     # ------------------------------------------------------------------
     # 断线与异常处理
     # ------------------------------------------------------------------
     async def _handle_disconnect(self, conn: ClientConnection) -> None:
+        # 结算线程等待提问结果时持有主锁，先唤醒它，避免等到超时。
+        conn.closed = True
+        future = self._buff_question_future
+        if (self._buff_question and self._buff_question["player_id"] == conn.player_id
+                and future is not None and not future.done()):
+            future.set_result({"use": False})
+        await self._close_writer(conn.writer)
+        # 等待技能回答时，引擎仍保留本回合所有席位。事件循环可立即更新在线名单。
+        if self._buff_question is not None and self.players.get(conn.player_id) is conn:
+            await self._detach(conn)
+            return
         async with self._lock:
-            if self._shutting_down:
-                await self._close_writer(conn.writer)
+            if self._shutting_down or self.players.get(conn.player_id) is not conn:
                 return
-            if self.players.get(conn.player_id) is not conn:
-                await self._close_writer(conn.writer)
-                return
-            del self.players[conn.player_id]
-            conn.closed = True
-            self.ready.discard(conn.player_id)
-            if self.phase in (self.PHASE_READY, self.PHASE_PLAYING):
-                logger.warning(
-                    "玩家 %s 在%s阶段断线，本局中止",
-                    conn.player_id,
-                    "准备" if self.phase == self.PHASE_READY else "游戏",
-                )
-                await self._abort_game_locked(
-                    "PLAYER_DISCONNECTED",
-                    f"玩家 {conn.player_id} 断线，本局中止，请重新连接",
-                )
-                await self._close_writer(conn.writer)
-                return
-            if self.phase == self.PHASE_LOBBY:
-                logger.info(
-                    "玩家 %s 离开大厅（%d/%d）",
-                    conn.player_id,
-                    len(self.players),
-                    self.max_players,
-                )
-                await self._broadcast(
-                    {
-                        "type": MSG_PLAYER_LEFT,
-                        "player_id": conn.player_id,
-                        "players": list(self.players),
-                        "max_players": self.max_players,
-                        "waiting_for": self.max_players - len(self.players),
-                        "message": f"玩家 {conn.player_id} 离开大厅",
-                    }
-                )
-            elif self.phase == self.PHASE_FINISHED:
-                logger.info("玩家 %s 离开（游戏已结束）", conn.player_id)
-                await self._broadcast(
-                    {
-                        "type": MSG_PLAYER_LEFT,
-                        "player_id": conn.player_id,
-                        "players": list(self.players),
-                        "max_players": self.max_players,
-                        "message": f"玩家 {conn.player_id} 离开",
-                    }
-                )
-                if not self.players:
-                    self._reset_lobby_locked()
-            await self._close_writer(conn.writer)
+            selecting = self.flow.buff_selection_active()
+            await self._detach(conn)
+            if not self.players:
+                self._reset_lobby_locked()
+            elif self.phase == self.PHASE_READY and self.flow.all_ready():
+                await self._start_game_locked()
+            elif selecting:
+                if len(self.players) < 2:
+                    await self._broadcast_rematch_locked(self.flow.prepare_match(self.players))
+                else:
+                    await self._broadcast_selection_locked(self.flow.state_with_plugins(), "选角顺序已更新")
+            elif self.phase == self.PHASE_PLAYING:
+                self._schedule_resolution_locked()
+
+    async def _detach(self, conn: ClientConnection) -> None:
+        del self.players[conn.player_id]
+        self.flow.player_left(conn.player_id)
+        logger.info("%s退出游戏（%d/%d）", conn.player_id, len(self.players), self.max_players)
+        message = {
+            "type": MSG_PLAYER_LEFT,
+            "player_id": conn.player_id,
+            "players": list(self.players),
+            "max_players": self.max_players,
+            "waiting_for": self.max_players - len(self.players),
+            "ready_players": self._ordered_ready(),
+            "waiting_players": self._ordered_waiting(),
+            "message": f"{conn.player_id}退出游戏",
+        }
+        if self.phase == self.PHASE_READY:
+            message["state"] = self.flow.state_with_plugins()
+        await self._broadcast(message)
 
     async def _abort_game_locked(self, code: str, message: str) -> None:
         """中止当前对局：通知剩余玩家、关闭其连接并重置回大厅。"""

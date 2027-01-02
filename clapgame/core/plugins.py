@@ -3,12 +3,12 @@
 插件结构：``clapgame/plugins`` 下的**每个文件夹就是一个独立插件**，
 插件根目录本身不需要（也不使用）``__init__.py``；每个插件文件夹内必须有
 ``__init__.py``，并在其中导出 ``plugin`` 对象（实现 Plugin 协议）或
-``install(engine)`` 函数。服务端运行时遍历插件目录下的子文件夹来发现所有
-可启用的插件，并通过文件路径直接加载，而不导入插件根目录的包。
+``install(engine)`` 函数。选择窗口只读取插件说明，服务端按配置加载插件。
 """
 
 from __future__ import annotations
 
+import ast
 import importlib
 import importlib.util
 import sys
@@ -83,13 +83,44 @@ def _plugin_description(plugin: Plugin, fallback: str = "（无描述）") -> st
     return fallback
 
 
-def discover_plugins(directory: str | Path | None = None) -> list[dict[str, str]]:
+def _preview_plugin(folder: Path) -> tuple[str, str]:
+    """静态读取 plugin = Class() 的字符串属性或 install 的文档说明。"""
+
+    tree = ast.parse((folder / "__init__.py").read_bytes())
+    description = ast.get_docstring(tree) or "（无描述）"
+    plugin_class = None
+    for node in tree.body:
+        match node:
+            case ast.FunctionDef(name="install"):
+                description = ast.get_docstring(node) or description
+            case ast.Assign(
+                targets=[ast.Name(id="plugin")], value=ast.Call(func=ast.Name(id=name))
+            ):
+                plugin_class = name
+
+    fields = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef) or node.name != plugin_class:
+            continue
+        for field in node.body:
+            match field:
+                case ast.Assign(targets=[ast.Name(id=key)], value=ast.Constant(value=str(value))):
+                    fields[key] = value.strip()
+    return (
+        fields.get("name") or folder.name,
+        fields.get("description") or description.splitlines()[0],
+    )
+
+
+def discover_plugins(
+    directory: str | Path | None = None, *, load: bool = True
+) -> list[dict[str, str]]:
     """遍历插件目录，返回所有可启用的插件信息列表。
 
     每个条目包含：``id``（插件文件夹名）、``name``（插件名称）、
     ``description``（插件描述）、``path``（文件夹路径）、``error``（加载错误，
     可加载时为空字符串）。该函数只扫描插件目录下的子文件夹，不读取插件
-    根目录中的任何 ``__init__.py``。
+    根目录中的任何 ``__init__.py``。选择窗口传入 ``load=False``，仅解析源码。
     """
 
     root = Path(directory) if directory is not None else plugins_dir()
@@ -97,12 +128,17 @@ def discover_plugins(directory: str | Path | None = None) -> list[dict[str, str]
     for folder in discover_plugin_folders(root):
         plugin_id = folder.name
         try:
-            plugin = load_plugin(folder)
+            if load:
+                plugin = load_plugin(folder)
+                name = plugin.name
+                description = _plugin_description(plugin)
+            else:
+                name, description = _preview_plugin(folder)
             result.append(
                 {
                     "id": plugin_id,
-                    "name": str(getattr(plugin, "name", plugin_id) or plugin_id),
-                    "description": _plugin_description(plugin),
+                    "name": name,
+                    "description": description,
                     "path": str(folder),
                     "error": "",
                 }
